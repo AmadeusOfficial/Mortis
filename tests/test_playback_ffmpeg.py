@@ -159,3 +159,44 @@ def test_remux_drains_large_stderr_without_deadlock(tmp_path: Path) -> None:
     seen: list[float] = []
     remux(_video(tmp_path, "电影.mkv"), tmp_path / "out", noisy, 10.0, seen.append)
     assert seen and seen[-1] == pytest.approx(1.0)
+
+
+def test_extract_ass_reads_external_file_without_ffmpeg(tmp_path: Path) -> None:
+    from mortis.playback.ffmpeg import SubtitleTrack, extract_ass
+
+    video = _video(tmp_path, "动漫.mkv")
+    ass_file = tmp_path / "动漫.chs.ass"
+    content = "[Script Info]\nTitle: Test\n[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\c&H00FFFF&}你好世界\n"
+    ass_file.write_text(content, encoding="utf-8-sig")
+    track = SubtitleTrack(
+        id="f0",
+        label="简体中文",
+        language="chs",
+        codec="ass",
+        source="external",
+        path=str(ass_file),
+    )
+    assert extract_ass(video, track, ffmpeg=None) == content
+
+
+def test_extract_ass_copies_embedded_stream_via_ffmpeg(tmp_path: Path) -> None:
+    from mortis.playback.ffmpeg import SubtitleTrack, extract_ass
+
+    script = tmp_path / "ass_ffmpeg.py"
+    script.write_text(
+        "import sys\n"
+        "assert '-c:s' in sys.argv and 'copy' in sys.argv and '-f' in sys.argv and 'ass' in sys.argv\n"
+        "sys.stdout.write('[Script Info]\\n[Events]\\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,测试\\n')\n",
+        encoding="utf-8",
+    )
+    tool = Ffmpeg(sys.executable, (str(script),), "fake")
+    track = SubtitleTrack(
+        id="e0",
+        label="简日双语",
+        language="chi",
+        codec="ass",
+        source="embedded",
+        stream_index=0,
+    )
+    result = extract_ass(_video(tmp_path, "动漫.mkv"), track, ffmpeg=tool)
+    assert "Dialogue: 0,0:00:00.00,0:00:02.00" in result

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import Hls from "hls.js";
+import type JASSUB from "jassub";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -205,6 +206,8 @@ export function PlayPage() {
   const [playerError, setPlayerError] = useState<string | null>(null);
   const cinemaRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const jassubRef = useRef<JASSUB | null>(null);
+  const streamOffsetRef = useRef<number>(0);
   const scrubberRef = useRef<HTMLDivElement>(null);
 
   // 播控状态
@@ -836,20 +839,75 @@ export function PlayPage() {
   const remuxPct = stage.kind === "preparing" ? Math.max(0, Math.min(100, Math.round(stage.progress * 100))) : 0;
   const subtitles = readySession?.subtitles ?? [];
   const activeSub = subtitles.find((s) => s.id === activeSubId) ?? null;
-  const activeSubUrl =
-    readySession !== null && activeSub !== null
+  const isAssSub = activeSub?.format === "ass";
+  const activeVttUrl =
+    readySession !== null && activeSub !== null && !isAssSub
       ? `/api/playback/sessions/${readySession.session_id}/subtitles/${activeSub.id}.vtt`
       : null;
+  const activeAssUrl =
+    readySession !== null && activeSub !== null && isAssSub
+      ? `/api/playback/sessions/${readySession.session_id}/subtitles/${activeSub.id}.ass`
+      : null;
 
-  // 拉取 WebVTT 并解析成时间轴字幕，彻底摆脱浏览器原生 <track> 在流式 fMP4 下的渲染兼容问题。
+  // 同步最新的起跳偏移给正在运行的 jassub 实例，拖动进度条时无需重建 worker。
   useEffect(() => {
-    if (activeSubUrl === null) {
+    streamOffsetRef.current = streamOffset;
+    if (jassubRef.current !== null) {
+      jassubRef.current.timeOffset = streamOffset;
+    }
+  }, [streamOffset]);
+
+  // 仅在选中 ASS/SSA 字幕时按需懒加载 jassub (libass WASM)，原样渲染字体、颜色、定位与动画特效。
+  const fallbackFontFamily = readySession?.fallback_font_family ?? null;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video === null || activeAssUrl === null) {
+      return undefined;
+    }
+    let cancelled = false;
+    let instance: JASSUB | null = null;
+    void import("jassub")
+      .then(({ default: JassubCtor }) => {
+        if (cancelled) {
+          return;
+        }
+        instance = new JassubCtor({
+          video,
+          subUrl: activeAssUrl,
+          timeOffset: streamOffsetRef.current,
+          ...(fallbackFontFamily
+            ? {
+                fonts: ["/api/playback/fallback-font"],
+                defaultFont: fallbackFontFamily,
+              }
+            : {}),
+          queryFonts: "local",
+        });
+        jassubRef.current = instance;
+      })
+      .catch((error) => {
+        console.error("初始化 ASS 字幕渲染器失败:", error);
+      });
+    return () => {
+      cancelled = true;
+      if (instance !== null) {
+        if (jassubRef.current === instance) {
+          jassubRef.current = null;
+        }
+        void instance.destroy().catch(() => undefined);
+      }
+    };
+  }, [activeAssUrl, fallbackFontFamily]);
+
+  // 拉取 WebVTT 并解析成时间轴字幕（供 SRT/VTT/mov_text 等纯文本字幕使用）。
+  useEffect(() => {
+    if (activeVttUrl === null) {
       setSubCues([]);
       return;
     }
     let cancelled = false;
     setSubCues([]);
-    void fetch(activeSubUrl)
+    void fetch(activeVttUrl)
       .then((res) => (res.ok ? res.text() : ""))
       .then((text) => {
         if (!cancelled) {
@@ -864,7 +922,7 @@ export function PlayPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeSubUrl]);
+  }, [activeVttUrl]);
 
   const activeCueTexts = useMemo(() => {
     if (subCues.length === 0 || isOverlayState) {

@@ -20,6 +20,7 @@ from mortis.playback.ffmpeg import (
     Ffmpeg,
     FfmpegError,
     SubtitleTrack,
+    extract_ass,
     extract_webvtt,
     find_external_subtitles,
     locate,
@@ -172,6 +173,22 @@ class PlaybackSessions:
                 raise UserError(error.message, status_code=502) from None
             session.subtitle_cache[sub_id] = cached
         return shift_webvtt(cached, offset)
+
+    def get_subtitle_ass(self, session: Session, sub_id: str) -> str:
+        """原样提取指定 ASS/SSA 字幕脚本（带内存缓存）。"""
+        track = next((t for t in session.subtitles if t.id == sub_id), None)
+        if track is None:
+            raise UserError("没有这条字幕", status_code=404)
+        cache_key = f"ass:{sub_id}"
+        cached = session.subtitle_cache.get(cache_key)
+        if cached is None:
+            tool = session.tool or self.ffmpeg()
+            try:
+                cached = extract_ass(Path(session.path), track, tool)
+            except FfmpegError as error:
+                raise UserError(error.message, status_code=502) from None
+            session.subtitle_cache[cache_key] = cached
+        return cached
 
     def get(self, session_id: str) -> Session | None:
         with self._lock:

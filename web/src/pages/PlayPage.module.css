@@ -157,6 +157,11 @@
   transition: transform var(--dur-slow) var(--ease-out);
 }
 
+.stageMedia :global(canvas.JASSUB) {
+  z-index: 4;
+  pointer-events: none;
+}
+
 .cinema.drawerOpen .stageMedia {
   transform: translateX(-168px) scale(0.965);
 }

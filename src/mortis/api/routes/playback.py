@@ -4,6 +4,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -16,7 +17,7 @@ from mortis.errors import UserError
 from mortis.hooks.dispatch import enqueue_events
 from mortis.playback import PlaybackSessions
 from mortis.playback import Session as PlaySession
-from mortis.playback.ffmpeg import stream_fmp4_argv
+from mortis.playback.ffmpeg import ASS_SUBTITLE_CODECS, find_fallback_font, stream_fmp4_argv
 from mortis.plugin_api import PlayerError, PlayStarted
 from mortis.plugins.player import choose_web_player
 
@@ -36,6 +37,8 @@ class SubtitleOut(BaseModel):
     id: str
     label: str
     language: str
+    codec: str = ""
+    format: Literal["ass", "vtt"] = "vtt"
     source: str
     default: bool = False
 
@@ -52,6 +55,7 @@ class WebPlayOut(BaseModel):
     state: str
     duration: float | None = None
     subtitles: list[SubtitleOut] = []
+    fallback_font_family: str | None = None
     error: str | None = None
 
 
@@ -80,6 +84,8 @@ def _subtitles_out(session: PlaySession) -> list[SubtitleOut]:
             id=sub.id,
             label=sub.label,
             language=sub.language,
+            codec=sub.codec,
+            format="ass" if sub.codec in ASS_SUBTITLE_CODECS else "vtt",
             source=sub.source,
             default=sub.default,
         )
@@ -158,6 +164,7 @@ def play_web(
             data_type=item.data_type_id, item_id=item.id, file_id=row.id, player=plugin.id
         ),
     )
+    fallback_font = find_fallback_font()
     return WebPlayOut(
         session_id=opened.id,
         item_id=item.id,
@@ -170,6 +177,7 @@ def play_web(
         state=opened.state,
         duration=opened.duration,
         subtitles=_subtitles_out(opened),
+        fallback_font_family=fallback_font[1] if fallback_font is not None else None,
         error=opened.error,
     )
 
@@ -283,6 +291,37 @@ def send_subtitle(
         content=vtt,
         media_type="text/vtt; charset=utf-8",
         headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/playback/sessions/{session_id}/subtitles/{sub_id}.ass")
+def send_subtitle_ass(
+    session_id: str,
+    sub_id: str,
+    playback: PlaybackDep,
+) -> Response:
+    found = _ready(playback, session_id)
+    ass = playback.get_subtitle_ass(found, sub_id)
+    return Response(
+        content=ass,
+        media_type="text/x-ssa; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/playback/fallback-font")
+def send_fallback_font() -> FileResponse:
+    found = find_fallback_font()
+    if found is None:
+        raise UserError("本机没有可用的兜底中文字体", status_code=404)
+    font_path, family = found
+    return FileResponse(
+        font_path,
+        media_type="font/ttf",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Font-Family": family,
+        },
     )
 
 

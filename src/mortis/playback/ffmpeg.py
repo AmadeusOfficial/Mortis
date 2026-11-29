@@ -25,6 +25,9 @@ AUDIO_OK = frozenset({"aac", "mp3", "opus", "flac", "ac3", "eac3", "alac"})
 TEXT_SUBTITLE_OK = frozenset({"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"})
 """能直接转成 WebVTT 给浏览器显示的文本字幕编码（跳过 PGS/VobSub 等图像字幕）。"""
 
+ASS_SUBTITLE_CODECS = frozenset({"ass", "ssa"})
+"""需要原样导出并交由前端 libass (jassub) 渲染特效的字幕编码。"""
+
 EXTERNAL_SUBTITLE_EXTS = frozenset({".vtt", ".srt", ".ass", ".ssa"})
 """视频同目录支持自动挂载的外挂字幕扩展名。"""
 
@@ -322,6 +325,83 @@ def extract_webvtt(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> 
         detail = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"退出码 {done.returncode}"
         raise FfmpegError(f"提取字幕失败：{detail}")
     return done.stdout
+
+
+def _read_text_auto(path: Path) -> str:
+    """读取外挂字幕文本，兼容 UTF-8 BOM、UTF-16 与常见中文编码。"""
+    raw = path.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw.decode("utf-16", errors="replace")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("gb18030", errors="replace")
+    return text.replace("\r\n", "\n")
+
+
+def extract_ass(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> str:
+    """原样提取 ASS/SSA 字幕脚本，保留全部样式、定位与动画特效。"""
+    if track.codec not in ASS_SUBTITLE_CODECS:
+        raise FfmpegError("这条字幕不是 ASS/SSA 格式")
+    if track.source == "external" and track.path is not None:
+        sub_path = Path(track.path)
+        if not sub_path.is_file():
+            raise FfmpegError("字幕文件不在了")
+        return _read_text_auto(sub_path)
+    if ffmpeg is None or track.stream_index is None:
+        raise FfmpegError("需要 ffmpeg 才能提取内嵌 ASS 字幕")
+    argv = ffmpeg.argv(
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-i",
+        str(video.resolve()),
+        "-map",
+        f"0:s:{track.stream_index}",
+        "-c:s",
+        "copy",
+        "-f",
+        "ass",
+        "pipe:1",
+    )
+    try:
+        done = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise FfmpegError(f"提取 ASS 字幕失败：{error}") from None
+    if done.returncode != 0 or not done.stdout.strip():
+        detail = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"退出码 {done.returncode}"
+        raise FfmpegError(f"提取 ASS 字幕失败：{detail}")
+    return done.stdout
+
+
+_FALLBACK_FONT_CANDIDATES: tuple[tuple[Path, str], ...] = (
+    # Windows 常见中文字体（优先单文件 TTF 体积更轻，其次 TTC）
+    (Path(r"C:\Windows\Fonts\simhei.ttf"), "simhei"),
+    (Path(r"C:\Windows\Fonts\Deng.ttf"), "dengxian"),
+    (Path(r"C:\Windows\Fonts\msyh.ttc"), "microsoft yahei"),
+    # macOS / Linux 常见中文字体
+    (Path("/System/Library/Fonts/PingFang.ttc"), "pingfang sc"),
+    (Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"), "noto sans cjk sc"),
+    (Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"), "noto sans cjk sc"),
+)
+
+
+def find_fallback_font() -> tuple[Path, str] | None:
+    """查找本机系统中文字体及真实 family 名，供网页端 libass 渲染中文 ASS 字幕时兜底。"""
+    for candidate, family in _FALLBACK_FONT_CANDIDATES:
+        if candidate.is_file():
+            return candidate, family
+    return None
 
 
 def _to_sec(h: str | None, m: str, s: str, ms: str) -> float:

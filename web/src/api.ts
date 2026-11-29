@@ -1098,6 +1098,8 @@ export interface SubtitleTrack {
   id: string;
   label: string;
   language: string;
+  codec?: string;
+  format?: "ass" | "vtt";
   source: "embedded" | "external";
   default: boolean;
 }
@@ -1116,6 +1118,7 @@ export interface WebPlay {
   state: "preparing" | "ready" | "failed";
   duration: number | null;
   subtitles: SubtitleTrack[];
+  fallback_font_family?: string | null;
   error?: string | null;
 }
 
