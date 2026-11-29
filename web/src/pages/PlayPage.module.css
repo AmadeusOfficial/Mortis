@@ -1305,15 +1305,16 @@
 }
 
 .subtitleLine {
-  padding: 5px 14px;
-  border-radius: 10px;
-  background: rgba(10, 10, 14, 0.62);
+  padding: 2px 8px;
+  background: transparent;
   color: #ffffff;
-  font-size: clamp(18px, 2.2vw, 28px);
+  font-size: clamp(20px, 2.3vw, 30px);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.42;
   white-space: pre-line;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  -webkit-text-stroke: 0.8px rgba(0, 0, 0, 0.78);
+  paint-order: stroke fill;
+  text-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.92),
+    0 0 10px rgba(0, 0, 0, 0.72);
 }
