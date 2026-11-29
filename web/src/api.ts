@@ -1094,18 +1094,29 @@ export function playCandidates(error: unknown): PlayCandidate[] | null {
   return null;
 }
 
+export interface SubtitleTrack {
+  id: string;
+  label: string;
+  language: string;
+  source: "embedded" | "external";
+  default: boolean;
+}
+
 export interface WebPlay {
   session_id: string;
   item_id: number;
   file_id: number;
   player: string;
   player_name: string;
-  // direct：<video> 直接放；remux：宿主换过容器，交给 hls.js。
+  // direct：<video> 直接放；remux：宿主实时复制码流成 fMP4 管道流。
   mode: "direct" | "remux";
   // 播放页里显示的一句话，比如「换成 MP4 容器，画面不变」。
   note: string;
   url: string;
   state: "preparing" | "ready" | "failed";
+  duration: number | null;
+  subtitles: SubtitleTrack[];
+  error?: string | null;
 }
 
 export interface WebPlayStatus {
@@ -1117,6 +1128,8 @@ export interface WebPlayStatus {
   state: "preparing" | "ready" | "failed";
   progress: number;
   error: string | null;
+  duration: number | null;
+  subtitles: SubtitleTrack[];
 }
 
 export interface FfmpegStatus {

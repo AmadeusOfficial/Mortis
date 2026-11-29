@@ -19,9 +19,12 @@ from mortis.playback.ffmpeg import (
     VIDEO_OK,
     Ffmpeg,
     FfmpegError,
+    SubtitleTrack,
+    extract_webvtt,
+    find_external_subtitles,
     locate,
     probe,
-    remux,
+    shift_webvtt,
 )
 from mortis.plugin_api import StreamPlan
 
@@ -56,8 +59,12 @@ class Session:
     progress: float = 1.0
     error: str | None = None
     folder: Path | None = None
+    duration: float | None = None
+    subtitles: tuple[SubtitleTrack, ...] = ()
     touched_at: float = field(default_factory=time.monotonic)
     remuxing: bool = False
+    tool: Ffmpeg | None = field(default=None, repr=False)
+    subtitle_cache: dict[str, str] = field(default_factory=dict, repr=False)
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     thread: threading.Thread | None = field(default=None, repr=False)
 
@@ -102,17 +109,43 @@ class PlaybackSessions:
             mode=plan.mode,
             note=plan.note,
         )
-        tool: Ffmpeg | None = None
-        if plan.mode != "direct":
+        source = Path(path)
+        external_subs = find_external_subtitles(source)
+        if plan.mode == "direct":
+            session.subtitles = tuple(external_subs)
+            session.tool = self.ffmpeg()
+        else:
             tool = self.ffmpeg()
             if tool is None:
+                session.error = _NO_FFMPEG_MESSAGE
                 session.state = FAILED_STATE
                 session.progress = 0.0
-                session.error = _NO_FFMPEG_MESSAGE
             else:
-                session.state = PREPARING_STATE
-                session.progress = 0.0
-                session.remuxing = True
+                try:
+                    info = probe(source, tool)
+                    if info.video not in VIDEO_OK:
+                        raise FfmpegError(
+                            f"视频编码是 {info.video}，浏览器解不了。请用本机播放器打开这个文件"
+                        )
+                    if info.audio is not None and info.audio not in AUDIO_OK:
+                        raise FfmpegError(
+                            f"音轨编码是 {info.audio}，浏览器解不了。请用本机播放器打开这个文件"
+                        )
+                    session.duration = info.duration
+                    session.subtitles = (*info.subtitles, *external_subs)
+                    session.tool = tool
+                    session.state = READY_STATE
+                    session.progress = 1.0
+                except FfmpegError as error:
+                    session.error = error.message
+                    session.state = FAILED_STATE
+                    session.progress = 0.0
+                    logger.warning("换容器探测失败 %s：%s", path, error.message)
+                except Exception as error:  # noqa: BLE001
+                    session.error = f"{type(error).__name__}: {error}"
+                    session.state = FAILED_STATE
+                    session.progress = 0.0
+                    logger.exception("换容器探测出错 %s", path)
         with self._lock:
             stale_folders = self._sweep_locked()
             if len(self._sessions) >= MAX_SESSIONS:
@@ -123,16 +156,22 @@ class PlaybackSessions:
             self._sessions[session.id] = session
         for stale_folder in stale_folders:
             shutil.rmtree(stale_folder, ignore_errors=True)
-        if tool is not None:
-            worker = threading.Thread(
-                target=self._prepare,
-                args=(session, tool),
-                name=f"playback-{session.id[:6]}",
-                daemon=True,
-            )
-            session.thread = worker
-            worker.start()
         return session
+
+    def get_subtitle_vtt(self, session: Session, sub_id: str, offset: float = 0.0) -> str:
+        """提取指定字幕的 WebVTT（带内存缓存）并按起跳时间偏移。"""
+        track = next((t for t in session.subtitles if t.id == sub_id), None)
+        if track is None:
+            raise UserError("没有这条字幕", status_code=404)
+        cached = session.subtitle_cache.get(sub_id)
+        if cached is None:
+            tool = session.tool or self.ffmpeg()
+            try:
+                cached = extract_webvtt(Path(session.path), track, tool)
+            except FfmpegError as error:
+                raise UserError(error.message, status_code=502) from None
+            session.subtitle_cache[sub_id] = cached
+        return shift_webvtt(cached, offset)
 
     def get(self, session_id: str) -> Session | None:
         with self._lock:

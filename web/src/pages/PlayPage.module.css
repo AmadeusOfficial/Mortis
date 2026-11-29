@@ -1264,3 +1264,22 @@
     transition-duration: 0.001ms !important;
   }
 }
+
+.subPopover {
+  right: 112px;
+  min-width: 176px;
+}
+
+.subTag {
+  font-size: 11px;
+  color: rgba(245, 245, 247, 0.6);
+  margin-left: 10px;
+}
+
+.video::cue {
+  color: #ffffff;
+  background: rgba(12, 12, 16, 0.62);
+  font-size: 1.05em;
+  line-height: 1.45;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}

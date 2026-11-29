@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 logger = logging.getLogger("mortis.playback.ffmpeg")
 
@@ -21,12 +22,24 @@ VIDEO_OK = frozenset({"h264", "hevc", "vp9", "av1"})
 AUDIO_OK = frozenset({"aac", "mp3", "opus", "flac", "ac3", "eac3", "alac"})
 """浏览器能解的音频编码。dts、truehd、pcm 都不在里面。"""
 
+TEXT_SUBTITLE_OK = frozenset({"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"})
+"""能直接转成 WebVTT 给浏览器显示的文本字幕编码（跳过 PGS/VobSub 等图像字幕）。"""
+
+EXTERNAL_SUBTITLE_EXTS = frozenset({".vtt", ".srt", ".ass", ".ssa"})
+"""视频同目录支持自动挂载的外挂字幕扩展名。"""
+
 SEGMENT_SECONDS = 4
 """分片时长的建议值；复制码流时 ffmpeg 只能在关键帧上切，实际分段会更长。"""
 
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
-_STREAM = re.compile(r"Stream #\d+:\d+[^:]*: (Video|Audio): ([\w\-]+)")
+_STREAM_LINE = re.compile(
+    r"^\s*Stream #\d+:\d+(?:\(([^)]+)\))?[^:]*:\s*(Video|Audio|Subtitle):\s*([\w\-]+)(.*)$"
+)
+_TITLE_LINE = re.compile(r"^\s*title\s*:\s*(.+?)\s*$", re.IGNORECASE)
 _CONTAINER = re.compile(r"^Input #0, ([^,]+)", re.MULTILINE)
+_VTT_CUE_TIME = re.compile(
+    r"^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})(.*)$"
+)
 
 
 class FfmpegError(Exception):
@@ -50,11 +63,24 @@ class Ffmpeg:
 
 
 @dataclass(frozen=True)
+class SubtitleTrack:
+    id: str
+    label: str
+    language: str
+    codec: str
+    source: Literal["embedded", "external"]
+    stream_index: int | None = None
+    path: str | None = None
+    default: bool = False
+
+
+@dataclass(frozen=True)
 class MediaInfo:
     duration: float
     video: str
     audio: str | None
     container: str
+    subtitles: tuple[SubtitleTrack, ...] = ()
 
 
 def locate(configured: str) -> Ffmpeg | None:
@@ -104,11 +130,55 @@ def probe(path: Path, ffmpeg: Ffmpeg) -> MediaInfo:
     duration = _duration(text)
     video = None
     audio = None
-    for kind, codec in _STREAM.findall(text):
-        if kind == "Video" and video is None:
-            video = codec
-        elif kind == "Audio" and audio is None:
-            audio = codec
+    subtitles: list[SubtitleTrack] = []
+    sub_stream_index = 0
+    pending_sub_pos: int | None = None
+    for line in text.splitlines():
+        matched = _STREAM_LINE.match(line)
+        if matched:
+            pending_sub_pos = None
+            lang_raw, kind, codec_raw, rest = matched.groups()
+            codec = codec_raw.lower()
+            if kind == "Video" and video is None:
+                video = codec
+            elif kind == "Audio" and audio is None:
+                audio = codec
+            elif kind == "Subtitle":
+                idx = sub_stream_index
+                sub_stream_index += 1
+                if codec in TEXT_SUBTITLE_OK:
+                    language = (lang_raw or "").strip()
+                    is_default = "(default)" in rest.lower()
+                    label = _lang_label(language) or f"内嵌字幕 {idx + 1}"
+                    subtitles.append(
+                        SubtitleTrack(
+                            id=f"e{idx}",
+                            label=label,
+                            language=language,
+                            codec=codec,
+                            source="embedded",
+                            stream_index=idx,
+                            default=is_default,
+                        )
+                    )
+                    pending_sub_pos = len(subtitles) - 1
+            continue
+        if pending_sub_pos is not None:
+            if line.startswith("  ") and not line.startswith("    "):
+                pending_sub_pos = None
+                continue
+            title_match = _TITLE_LINE.match(line)
+            if title_match:
+                current = subtitles[pending_sub_pos]
+                subtitles[pending_sub_pos] = SubtitleTrack(
+                    id=current.id,
+                    label=title_match.group(1).strip(),
+                    language=current.language,
+                    codec=current.codec,
+                    source=current.source,
+                    stream_index=current.stream_index,
+                    default=current.default,
+                )
     if "Input #0" not in text or duration is None or video is None:
         raise FfmpegError(f"读不出这个文件的码流：{path.name}")
     container = _CONTAINER.search(text)
@@ -117,7 +187,185 @@ def probe(path: Path, ffmpeg: Ffmpeg) -> MediaInfo:
         video=video,
         audio=audio,
         container=container.group(1).strip() if container else "",
+        subtitles=tuple(subtitles),
     )
+
+
+_LANG_NAMES = {
+    "chi": "中文",
+    "zho": "中文",
+    "zh": "中文",
+    "chs": "简体中文",
+    "cht": "繁体中文",
+    "sc": "简体中文",
+    "tc": "繁体中文",
+    "eng": "英文",
+    "en": "英文",
+    "jpn": "日文",
+    "ja": "日文",
+}
+
+
+def _lang_label(code: str) -> str:
+    if not code:
+        return ""
+    return _LANG_NAMES.get(code.lower(), code)
+
+
+def find_external_subtitles(video: Path) -> list[SubtitleTrack]:
+    """扫描视频同目录下同主文件名的外挂字幕（.vtt/.srt/.ass/.ssa）。"""
+    folder = video.parent
+    if not folder.is_dir():
+        return []
+    stem = video.stem.lower()
+    found: list[SubtitleTrack] = []
+    try:
+        candidates = sorted(folder.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return []
+    for item in candidates:
+        if not item.is_file():
+            continue
+        suffix = item.suffix.lower()
+        if suffix not in EXTERNAL_SUBTITLE_EXTS:
+            continue
+        item_stem = item.stem.lower()
+        if item_stem != stem and not item_stem.startswith(stem + "."):
+            continue
+        tag = item.stem[len(video.stem) :].lstrip("._- ").strip()
+        label = _lang_label(tag) if tag else f"外挂字幕 ({suffix.lstrip('.').upper()})"
+        if tag and label == tag:
+            label = f"{tag} ({suffix.lstrip('.').upper()})"
+        found.append(
+            SubtitleTrack(
+                id=f"f{len(found)}",
+                label=label,
+                language=tag.lower(),
+                codec=suffix.lstrip("."),
+                source="external",
+                path=str(item),
+                default=False,
+            )
+        )
+    return found
+
+
+def stream_fmp4_argv(path: Path, ffmpeg: Ffmpeg, start_seconds: float = 0.0) -> list[str]:
+    """构造实时 fMP4 管道流参数：只复制码流，边读边输出，支持 -ss 快速起跳。"""
+    args: list[str] = ["-hide_banner", "-loglevel", "error", "-nostdin"]
+    if start_seconds > 0.05:
+        args.extend(["-ss", f"{start_seconds:.3f}"])
+    args.extend(
+        [
+            "-i",
+            str(path.resolve()),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "frag_keyframe+empty_moov+default_base_moof",
+            "-f",
+            "mp4",
+            "pipe:1",
+        ]
+    )
+    return ffmpeg.argv(*args)
+
+
+def extract_webvtt(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> str:
+    """提取或转换字幕为标准 WebVTT 文本。"""
+    if track.source == "external" and track.path is not None:
+        sub_path = Path(track.path)
+        if not sub_path.is_file():
+            raise FfmpegError("字幕文件不在了")
+        if sub_path.suffix.lower() == ".vtt":
+            return sub_path.read_text(encoding="utf-8-sig", errors="replace")
+        if ffmpeg is None:
+            raise FfmpegError("需要 ffmpeg 才能把外挂字幕转成网页字幕")
+        argv = ffmpeg.argv(
+            "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(sub_path), "-f", "webvtt", "pipe:1"
+        )
+    else:
+        if ffmpeg is None or track.stream_index is None:
+            raise FfmpegError("需要 ffmpeg 才能提取内嵌字幕")
+        argv = ffmpeg.argv(
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-i",
+            str(video.resolve()),
+            "-map",
+            f"0:s:{track.stream_index}",
+            "-f",
+            "webvtt",
+            "pipe:1",
+        )
+    try:
+        done = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise FfmpegError(f"提取字幕失败：{error}") from None
+    if done.returncode != 0 or not done.stdout.strip():
+        detail = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"退出码 {done.returncode}"
+        raise FfmpegError(f"提取字幕失败：{detail}")
+    return done.stdout
+
+
+def _to_sec(h: str | None, m: str, s: str, ms: str) -> float:
+    return (int(h) if h else 0) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
+
+
+def _fmt_vtt(sec: float) -> str:
+    total_ms = max(0, round(sec * 1000))
+    ms = total_ms % 1000
+    total_s = total_ms // 1000
+    s = total_s % 60
+    total_m = total_s // 60
+    m = total_m % 60
+    h = total_m // 60
+    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
+def shift_webvtt(vtt: str, offset_seconds: float) -> str:
+    """将 WebVTT 字幕整体前移 offset_seconds，供 -ss 起跳播放时同步时间轴。"""
+    if offset_seconds <= 0.05:
+        return vtt
+    lines = vtt.splitlines()
+    out: list[str] = ["WEBVTT", ""]
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        matched = _VTT_CUE_TIME.match(line.strip())
+        if not matched:
+            i += 1
+            continue
+        sh, sm, ss, sms, eh, em, es, ems, tail = matched.groups()
+        start = _to_sec(sh, sm, ss, sms) - offset_seconds
+        end = _to_sec(eh, em, es, ems) - offset_seconds
+        cue_lines: list[str] = []
+        i += 1
+        while i < len(lines) and lines[i].strip() != "":
+            cue_lines.append(lines[i])
+            i += 1
+        if end <= 0:
+            continue
+        out.append(f"{_fmt_vtt(max(0.0, start))} --> {_fmt_vtt(end)}{tail}")
+        out.extend(cue_lines)
+        out.append("")
+    return "\n".join(out)
 
 
 def _duration(text: str) -> float | None:

@@ -1,10 +1,12 @@
 """网页播放：建会话、看状态、关会话，以及把文件和分片发给页面。"""
 
+import asyncio
 import re
+from collections.abc import AsyncIterator
 from pathlib import Path
 
-from fastapi import APIRouter, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Query, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from mortis.api.deps import PlaybackDep, ServicesDep, SessionDep
@@ -14,6 +16,7 @@ from mortis.errors import UserError
 from mortis.hooks.dispatch import enqueue_events
 from mortis.playback import PlaybackSessions
 from mortis.playback import Session as PlaySession
+from mortis.playback.ffmpeg import stream_fmp4_argv
 from mortis.plugin_api import PlayerError, PlayStarted
 from mortis.plugins.player import choose_web_player
 
@@ -29,6 +32,14 @@ class WebPlayRequest(BaseModel):
     file_id: int | None = None
 
 
+class SubtitleOut(BaseModel):
+    id: str
+    label: str
+    language: str
+    source: str
+    default: bool = False
+
+
 class WebPlayOut(BaseModel):
     session_id: str
     item_id: int
@@ -39,6 +50,9 @@ class WebPlayOut(BaseModel):
     note: str
     url: str
     state: str
+    duration: float | None = None
+    subtitles: list[SubtitleOut] = []
+    error: str | None = None
 
 
 class SessionOut(BaseModel):
@@ -50,6 +64,8 @@ class SessionOut(BaseModel):
     state: str
     progress: float
     error: str | None = None
+    duration: float | None = None
+    subtitles: list[SubtitleOut] = []
 
 
 class FfmpegOut(BaseModel):
@@ -58,8 +74,21 @@ class FfmpegOut(BaseModel):
     version: str = ""
 
 
+def _subtitles_out(session: PlaySession) -> list[SubtitleOut]:
+    return [
+        SubtitleOut(
+            id=sub.id,
+            label=sub.label,
+            language=sub.language,
+            source=sub.source,
+            default=sub.default,
+        )
+        for sub in session.subtitles
+    ]
+
+
 def _session_url(session: PlaySession) -> str:
-    tail = "file" if session.mode == "direct" else "index.m3u8"
+    tail = "file" if session.mode == "direct" else "stream.mp4"
     return f"/api/playback/sessions/{session.id}/{tail}"
 
 
@@ -139,6 +168,9 @@ def play_web(
         note=opened.note,
         url=_session_url(opened),
         state=opened.state,
+        duration=opened.duration,
+        subtitles=_subtitles_out(opened),
+        error=opened.error,
     )
 
 
@@ -156,6 +188,8 @@ def read_session(session_id: str, playback: PlaybackDep) -> SessionOut:
         state=found.state,
         progress=found.progress,
         error=found.error,
+        duration=found.duration,
+        subtitles=_subtitles_out(found),
     )
 
 
@@ -185,6 +219,71 @@ def send_file(session_id: str, playback: PlaybackDep) -> FileResponse:
     if not path.is_file():
         raise UserError(f"文件不在了：{found.path}", status_code=404)
     return FileResponse(path, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/playback/sessions/{session_id}/stream.mp4")
+async def send_stream(
+    session_id: str,
+    playback: PlaybackDep,
+    start: float = Query(default=0.0, ge=0.0),
+) -> StreamingResponse:
+    """实时 fMP4 管道流：只复制码流，不落缓存盘，支持 ?start= 秒级起跳。"""
+    found = _ready(playback, session_id)
+    if found.mode == "direct":
+        raise UserError("这个会话是直连，请请求 /file", status_code=404)
+    path = Path(found.path)
+    if not path.is_file():
+        raise UserError(f"文件不在了：{found.path}", status_code=404)
+    tool = found.tool or playback.ffmpeg()
+    if tool is None:
+        raise UserError("这台机器上没有 ffmpeg", status_code=503)
+    argv = stream_fmp4_argv(path, tool, start_seconds=start)
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+
+    async def _chunks() -> AsyncIterator[bytes]:
+        assert process.stdout is not None
+        try:
+            while True:
+                chunk = await process.stdout.read(65536)
+                if not chunk:
+                    break
+                found.touch()
+                yield chunk
+        finally:
+            if process.returncode is None:
+                process.terminate()
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=3.0)
+                except TimeoutError:
+                    process.kill()
+                    await process.wait()
+
+    return StreamingResponse(
+        _chunks(),
+        media_type="video/mp4",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/playback/sessions/{session_id}/subtitles/{sub_id}.vtt")
+def send_subtitle(
+    session_id: str,
+    sub_id: str,
+    playback: PlaybackDep,
+    offset: float = Query(default=0.0, ge=0.0),
+) -> Response:
+    found = _ready(playback, session_id)
+    vtt = playback.get_subtitle_vtt(found, sub_id, offset=offset)
+    return Response(
+        content=vtt,
+        media_type="text/vtt; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/playback/sessions/{session_id}/index.m3u8")

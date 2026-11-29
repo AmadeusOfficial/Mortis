@@ -175,6 +175,7 @@ export function PlayPage() {
   // 播控状态
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [streamOffset, setStreamOffset] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedPct, setBufferedPct] = useState(0);
   const [volume, setVolume] = useState(1);
@@ -182,6 +183,10 @@ export function PlayPage() {
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsHidden, setControlsHidden] = useState(false);
+
+  // 字幕状态
+  const [activeSubId, setActiveSubId] = useState<string | null>(null);
+  const [subMenuOpen, setSubMenuOpen] = useState(false);
 
   // 抽屉与浮层状态
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -221,8 +226,10 @@ export function PlayPage() {
     setPlayerError(null);
     setPlaying(false);
     setCurrentTime(0);
+    setStreamOffset(0);
     setDuration(0);
     setBufferedPct(0);
+    setActiveSubId(null);
 
     const stopTimer = () => {
       if (timer !== null) {
@@ -252,7 +259,25 @@ export function PlayPage() {
           return;
         }
         sessionId = created.session_id;
+        if (created.state === "failed") {
+          setStage({
+            kind: "error",
+            message: created.error ?? "换容器失败，请用本机播放器打开",
+          });
+          return;
+        }
         if (created.state === "ready") {
+          if (created.duration !== null && created.duration > 0) {
+            setDuration(created.duration);
+          }
+          const preferredSub =
+            created.subtitles.find((s) =>
+              /简|chs|sc|zh|chi|zho/i.test(`${s.label} ${s.language}`),
+            ) ??
+            created.subtitles.find((s) => s.default) ??
+            created.subtitles[0] ??
+            null;
+          setActiveSubId(preferredSub ? preferredSub.id : null);
           setStage({ kind: "ready", session: created });
           return;
         }
@@ -331,15 +356,19 @@ export function PlayPage() {
 
   const readySession = stage.kind === "ready" ? stage.session : null;
 
-  // 挂载直连视频源或 hls.js 换容器源。
+  // 挂载直连视频源或实时 fMP4 管道流（或旧 HLS 源）。
   useEffect(() => {
     const video = videoRef.current;
     if (video === null || readySession === null) {
       return undefined;
     }
     setPlayerError(null);
-    if (readySession.mode === "direct") {
-      video.src = readySession.url;
+    if (readySession.mode === "direct" || !readySession.url.endsWith(".m3u8")) {
+      const nextUrl =
+        readySession.mode === "remux" && streamOffset > 0.05
+          ? `${readySession.url}?start=${streamOffset.toFixed(2)}`
+          : readySession.url;
+      video.src = nextUrl;
       void video.play().catch(() => undefined);
       return () => {
         video.pause();
@@ -376,7 +405,7 @@ export function PlayPage() {
     }
     setPlayerError("这个浏览器不支持 MSE，请用 Edge 或 Chrome，或者改用本机播放器");
     return undefined;
-  }, [readySession]);
+  }, [readySession, streamOffset]);
 
   // 监听全屏状态变化。
   useEffect(() => {
@@ -387,15 +416,18 @@ export function PlayPage() {
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // 点击页面空白处关闭倍速菜单。
+  // 点击页面空白处关闭倍速与字幕菜单。
   useEffect(() => {
-    if (!speedMenuOpen) {
+    if (!speedMenuOpen && !subMenuOpen) {
       return undefined;
     }
-    const close = () => setSpeedMenuOpen(false);
+    const close = () => {
+      setSpeedMenuOpen(false);
+      setSubMenuOpen(false);
+    };
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
-  }, [speedMenuOpen]);
+  }, [speedMenuOpen, subMenuOpen]);
 
   const errorMessage = detail.isError
     ? detail.error.message
@@ -456,24 +488,47 @@ export function PlayPage() {
     }
   }, [isOverlayState, flashPulse]);
 
-  const seekBy = useCallback((deltaSec: number) => {
-    const video = videoRef.current;
-    if (video === null) {
-      return;
-    }
-    const max = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
-    video.currentTime = Math.max(0, Math.min(max, video.currentTime + deltaSec));
-  }, []);
+  const totalDuration =
+    readySession !== null && readySession.duration !== null && readySession.duration > 0
+      ? readySession.duration
+      : duration;
 
-  const seekToRatio = useCallback((ratio: number) => {
-    const video = videoRef.current;
-    if (video === null || !Number.isFinite(video.duration) || video.duration <= 0) {
-      return;
-    }
-    const clamped = Math.max(0, Math.min(1, ratio));
-    video.currentTime = clamped * video.duration;
-    setCurrentTime(clamped * video.duration);
-  }, []);
+  const seekBy = useCallback(
+    (deltaSec: number) => {
+      const video = videoRef.current;
+      if (video === null) {
+        return;
+      }
+      const max = totalDuration > 0 ? totalDuration : Infinity;
+      const target = Math.max(0, Math.min(max, streamOffset + video.currentTime + deltaSec));
+      if (readySession !== null && readySession.mode === "remux") {
+        setCurrentTime(0);
+        setStreamOffset(target);
+      } else {
+        video.currentTime = target;
+      }
+    },
+    [readySession, streamOffset, totalDuration],
+  );
+
+  const seekToRatio = useCallback(
+    (ratio: number) => {
+      const video = videoRef.current;
+      if (video === null || totalDuration <= 0) {
+        return;
+      }
+      const clamped = Math.max(0, Math.min(1, ratio));
+      const target = clamped * totalDuration;
+      if (readySession !== null && readySession.mode === "remux") {
+        setCurrentTime(0);
+        setStreamOffset(target);
+      } else {
+        video.currentTime = target;
+        setCurrentTime(target);
+      }
+    },
+    [readySession, totalDuration],
+  );
 
   const adjustVolume = useCallback((nextVolume: number) => {
     const video = videoRef.current;
@@ -606,24 +661,30 @@ export function PlayPage() {
     setDraggingScrub(true);
     const ratio = ratioFromClientX(event.clientX);
     setHoverPct(ratio * 100);
-    setHoverTime(ratio * duration);
-    seekToRatio(ratio);
+    setHoverTime(ratio * totalDuration);
+    if (readySession === null || readySession.mode === "direct") {
+      seekToRatio(ratio);
+    }
   };
 
   const handleScrubPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const ratio = ratioFromClientX(event.clientX);
     setHoverPct(ratio * 100);
-    setHoverTime(ratio * duration);
-    if (draggingScrub) {
+    setHoverTime(ratio * totalDuration);
+    if (draggingScrub && (readySession === null || readySession.mode === "direct")) {
       seekToRatio(ratio);
     }
   };
 
   const handleScrubPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (draggingScrub) {
+      const ratio = ratioFromClientX(event.clientX);
       setDraggingScrub(false);
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      if (readySession !== null && readySession.mode === "remux") {
+        seekToRatio(ratio);
       }
     }
   };
@@ -731,10 +792,20 @@ export function PlayPage() {
     };
   }, [errorMessage, stage, activeFile]);
 
-  const progressPct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
-  const remainingSec = duration > 0 ? Math.max(0, duration - currentTime) : 0;
+  const displayTime = draggingScrub && readySession?.mode === "remux" ? hoverTime : streamOffset + currentTime;
+  const progressPct =
+    totalDuration > 0 ? Math.max(0, Math.min(100, (displayTime / totalDuration) * 100)) : 0;
+  const remainingSec = totalDuration > 0 ? Math.max(0, totalDuration - displayTime) : 0;
   const effectiveVol = muted ? 0 : Math.round(volume * 100);
   const remuxPct = stage.kind === "preparing" ? Math.max(0, Math.min(100, Math.round(stage.progress * 100))) : 0;
+  const subtitles = readySession?.subtitles ?? [];
+  const activeSub = subtitles.find((s) => s.id === activeSubId) ?? null;
+  const activeSubUrl =
+    readySession !== null && activeSub !== null
+      ? `/api/playback/sessions/${readySession.session_id}/subtitles/${activeSub.id}.vtt${
+          streamOffset > 0.05 ? `?offset=${streamOffset.toFixed(2)}` : ""
+        }`
+      : null;
 
   return (
     <div
@@ -810,7 +881,18 @@ export function PlayPage() {
             onError={() =>
               setPlayerError("播放失败：容器或编码这个浏览器解不了，请改用本机播放器")
             }
-          />
+          >
+            {activeSub !== null && activeSubUrl !== null && (
+              <track
+                key={`${readySession.session_id}-${activeSub.id}-${streamOffset.toFixed(2)}`}
+                kind="subtitles"
+                label={activeSub.label}
+                srcLang={activeSub.language || "zh"}
+                src={activeSubUrl}
+                default
+              />
+            )}
+          </video>
         )}
       </div>
 
@@ -1136,7 +1218,7 @@ export function PlayPage() {
       >
         <div className={styles.scrubRow}>
           <span className={`${styles.timeLabel} ${styles.tnum}`}>
-            {formatVideoTime(currentTime)}
+            {formatVideoTime(displayTime)}
           </span>
           <div
             ref={scrubberRef}
@@ -1304,6 +1386,74 @@ export function PlayPage() {
               onChange={(event) => adjustVolume(Number(event.currentTarget.value) / 100)}
             />
 
+            {subtitles.length > 0 && (
+              <>
+                <button
+                  className={`${styles.capsuleBtn} ${styles.iconOnly} ${activeSub !== null ? styles.active : ""}`}
+                  type="button"
+                  aria-label="字幕"
+                  aria-haspopup="menu"
+                  aria-expanded={subMenuOpen}
+                  title={activeSub !== null ? `字幕：${activeSub.label}` : "字幕：已关闭"}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setSpeedMenuOpen(false);
+                    setSubMenuOpen((open) => !open);
+                  }}
+                >
+                  <svg
+                    width="19"
+                    height="19"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <rect x="2" y="4" width="20" height="16" rx="3" />
+                    <path d="M7 15h4M15 15h2M7 11h2M13 11h4" />
+                  </svg>
+                </button>
+                {subMenuOpen && (
+                  <div
+                    className={`${styles.popover} ${styles.subPopover} ${styles.glassClear} ${styles.glassDim}`}
+                    role="menu"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={activeSubId === null}
+                      onClick={() => {
+                        setActiveSubId(null);
+                        setSubMenuOpen(false);
+                      }}
+                    >
+                      <span>关闭字幕</span>
+                    </button>
+                    {subtitles.map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={activeSubId === sub.id}
+                        onClick={() => {
+                          setActiveSubId(sub.id);
+                          setSubMenuOpen(false);
+                        }}
+                      >
+                        <span>{sub.label}</span>
+                        <span className={styles.subTag}>
+                          {sub.source === "external" ? "外挂" : "内嵌"}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
             <button
               className={styles.capsuleBtn}
               type="button"
@@ -1311,6 +1461,7 @@ export function PlayPage() {
               aria-expanded={speedMenuOpen}
               onClick={(event) => {
                 event.stopPropagation();
+                setSubMenuOpen(false);
                 setSpeedMenuOpen((open) => !open);
               }}
             >
