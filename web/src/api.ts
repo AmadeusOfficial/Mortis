@@ -209,7 +209,7 @@ export interface AppConfig {
   sources: Record<string, Record<string, unknown>>;
   plugins: { disabled: string[] };
   // 默认播放插件的 id；空字符串表示用第一个可用的。
-  playback: { player: string };
+  playback: { player: string; web_player: string; ffmpeg: string };
   ai: AiConfig;
 }
 
@@ -334,6 +334,8 @@ export interface PluginInfo {
   detected_path: string | null;
   // 只有播放插件有：能打开哪种本地文件，如 video、game。
   file_kinds: string[] | null;
+  // 只有播放插件有：能做哪种网页播放，空数组表示不做。
+  stream_kinds: string[] | null;
 }
 
 // 自己带设置和开关、并且提供某种能力的条目；带成员的包只是容器，不算。
@@ -1091,6 +1093,56 @@ export function playCandidates(error: unknown): PlayCandidate[] | null {
   }
   return null;
 }
+
+export interface WebPlay {
+  session_id: string;
+  item_id: number;
+  file_id: number;
+  player: string;
+  player_name: string;
+  // direct：<video> 直接放；remux：宿主换过容器，交给 hls.js。
+  mode: "direct" | "remux";
+  // 播放页里显示的一句话，比如「换成 MP4 容器，画面不变」。
+  note: string;
+  url: string;
+  state: "preparing" | "ready" | "failed";
+}
+
+export interface WebPlayStatus {
+  session_id: string;
+  item_id: number;
+  file_id: number;
+  player: string;
+  mode: string;
+  state: "preparing" | "ready" | "failed";
+  progress: number;
+  error: string | null;
+}
+
+export interface FfmpegStatus {
+  found: boolean;
+  path: string | null;
+  version: string;
+}
+
+export const playItemInWeb = (id: number, body: PlayRequest = {}) =>
+  request<WebPlay>("POST", `/api/items/${id}/play-web`, body);
+export const fetchWebPlay = (sessionId: string) =>
+  request<WebPlayStatus>("GET", `/api/playback/sessions/${sessionId}`);
+export const closeWebPlay = (sessionId: string) =>
+  request<void>("DELETE", `/api/playback/sessions/${sessionId}`);
+// 页面关闭或刷新时用 keepalive 发送 DELETE，确保后端及时清理会话与临时分片。
+export function closeWebPlayKeepalive(sessionId: string): void {
+  try {
+    void fetch(`/api/playback/sessions/${sessionId}`, {
+      method: "DELETE",
+      keepalive: true,
+    });
+  } catch {
+    // 忽略卸载阶段的网络异常
+  }
+}
+export const fetchFfmpeg = () => request<FfmpegStatus>("GET", "/api/playback/ffmpeg");
 
 export interface DeletePreview {
   item_id: number;

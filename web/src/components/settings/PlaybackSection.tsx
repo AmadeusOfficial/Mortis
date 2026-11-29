@@ -1,8 +1,8 @@
-import { Alert, Anchor, Select, Stack, Text } from "@mantine/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { Alert, Anchor, Select, Stack, Text, TextInput } from "@mantine/core";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
 import { Link } from "react-router";
-import { type PluginInfo, providesAlone } from "../../api";
+import { type PluginInfo, fetchFfmpeg, providesAlone } from "../../api";
 import styles from "../../pages/SettingsPage.module.css";
 import { PluginSettingsCard, usePlugins } from "../PluginsSection";
 import { Pill } from "../ui";
@@ -30,15 +30,26 @@ export function playsVideo(plugin: PluginInfo): boolean {
   return providesAlone(plugin, "player") && (plugin.file_kinds ?? ["video"]).includes("video");
 }
 
-// 播放：选默认的播放插件，各播放插件的路径设置和可用状态。只调用本机播放器，不在网页里播。
+// 能做网页播放的播放插件：设置里可以选它当「网页播放器」。
+export function playsInWeb(plugin: PluginInfo): boolean {
+  return providesAlone(plugin, "player") && (plugin.stream_kinds ?? []).length > 0;
+}
+
+// 播放：选默认的本机/网页播放插件、ffmpeg 路径，以及各播放插件的设置和可用状态。
 export function PlaybackSection() {
   const queryClient = useQueryClient();
   const { plugins } = usePlugins();
   const { saved, draft, setDraft, save, settings } = useSection("playback", "播放设置");
+  const ffmpeg = useQuery({ queryKey: ["ffmpeg"], queryFn: fetchFfmpeg, staleTime: 60_000 });
   const selectId = useId();
   const hintId = useId();
+  const webSelectId = useId();
+  const webHintId = useId();
+  const ffmpegInputId = useId();
+  const ffmpegHintId = useId();
   const players = (plugins.data ?? []).filter((plugin) => providesAlone(plugin, "player"));
   const videoPlayers = players.filter(playsVideo);
+  const webPlayers = players.filter(playsInWeb);
 
   if (settings.isError || plugins.isError) {
     return (
@@ -52,17 +63,34 @@ export function PlaybackSection() {
   }
 
   const chosen = videoPlayers.find((plugin) => plugin.id === draft.player) ?? null;
-  const autoPick = videoPlayers.find(isReady) ?? null;
-  const dirtyCount = draft.player !== saved.player ? 1 : 0;
+  const autoPick =
+    videoPlayers.find((plugin) => plugin.id !== draft.web_player && isReady(plugin)) ?? null;
+  const dirtyCount =
+    (draft.player !== saved.player ? 1 : 0) +
+    (draft.web_player !== saved.web_player ? 1 : 0) +
+    (draft.ffmpeg !== saved.ffmpeg ? 1 : 0);
   const options = [
     { value: AUTO, label: `自动（第一个可用的${autoPick !== null ? `：${autoPick.name}` : ""}）` },
-    ...videoPlayers.map((plugin) => ({
+    ...videoPlayers
+      .filter((plugin) => plugin.id !== draft.web_player)
+      .map((plugin) => ({
+        value: plugin.id,
+        label: isReady(plugin) ? plugin.name : `${plugin.name}（${statusText(plugin)}）`,
+      })),
+  ];
+  if (draft.player !== AUTO && chosen === null) {
+    options.push({ value: draft.player, label: `${draft.player}（没有安装）` });
+  }
+  const chosenWeb = webPlayers.find((plugin) => plugin.id === draft.web_player) ?? null;
+  const webOptions = [
+    { value: "", label: "不用网页播放" },
+    ...webPlayers.map((plugin) => ({
       value: plugin.id,
       label: isReady(plugin) ? plugin.name : `${plugin.name}（${statusText(plugin)}）`,
     })),
   ];
-  if (draft.player !== AUTO && chosen === null) {
-    options.push({ value: draft.player, label: `${draft.player}（没有安装）` });
+  if (draft.web_player !== "" && chosenWeb === null) {
+    webOptions.push({ value: draft.web_player, label: `${draft.web_player}（没有安装）` });
   }
   const effective = draft.player === AUTO ? autoPick : chosen;
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ["plugins"] });
@@ -71,7 +99,7 @@ export function PlaybackSection() {
     <Stack gap="md">
       <SettingCard
         title="播放"
-        description="点「播放」时用本机播放器打开视频文件，不在网页里播放，也不转码。"
+        description="点「网页播放」打开播放页看片；「本机播放」用本机播放器打开文件。"
         actions={
           <Pill tone={effective !== null && isReady(effective) ? "ok" : "warn"}>
             {effective === null ? "没有可用的播放器" : statusText(effective)}
@@ -92,7 +120,42 @@ export function PlaybackSection() {
               allowDeselect={false}
               value={draft.player}
               data={options}
-              onChange={(value) => value !== null && setDraft({ player: value })}
+              onChange={(value) => value !== null && setDraft({ ...draft, player: value })}
+            />
+          </SettingRow>
+          <SettingRow
+            label="网页播放器"
+            hint="在独立的播放页里看片。留空表示不显示网页播放按钮，只用本机播放器。"
+            htmlFor={webSelectId}
+            hintId={webHintId}
+          >
+            <Select
+              id={webSelectId}
+              aria-describedby={webHintId}
+              maw={360}
+              allowDeselect={false}
+              value={draft.web_player}
+              data={webOptions}
+              onChange={(value) => {
+                if (value === null) return;
+                const nextPlayer = value !== "" && value === draft.player ? AUTO : draft.player;
+                setDraft({ ...draft, player: nextPlayer, web_player: value });
+              }}
+            />
+          </SettingRow>
+          <SettingRow
+            label="ffmpeg 路径"
+            hint="换容器要用。留空时查系统里的 ffmpeg；找不到时网页播放只能放 MP4/WebM。"
+            htmlFor={ffmpegInputId}
+            hintId={ffmpegHintId}
+          >
+            <TextInput
+              id={ffmpegInputId}
+              aria-describedby={ffmpegHintId}
+              maw={360}
+              placeholder="例如 D:\ffmpeg\bin\ffmpeg.exe"
+              value={draft.ffmpeg}
+              onChange={(event) => setDraft({ ...draft, ffmpeg: event.currentTarget.value })}
             />
           </SettingRow>
         </div>
@@ -112,6 +175,17 @@ export function PlaybackSection() {
         <PlayerCard key={plugin.id} plugin={plugin} onChanged={refresh} />
       ))}
 
+      {ffmpeg.data !== undefined && (
+        <Alert
+          color={ffmpeg.data.found ? "teal" : "yellow"}
+          title={ffmpeg.data.found ? "ffmpeg 可用" : "没找到 ffmpeg"}
+        >
+          {ffmpeg.data.found
+            ? `换容器会用 ${ffmpeg.data.path}${ffmpeg.data.version ? `（${ffmpeg.data.version}）` : ""}。`
+            : "没有 ffmpeg 时，网页播放只能放 MP4/WebM。填上面的路径，或者把 ffmpeg 放进 PATH，保存设置后刷新这一页。"}
+        </Alert>
+      )}
+
       <SaveBar
         dirtyCount={dirtyCount}
         saveLabel="保存播放设置"
@@ -121,7 +195,11 @@ export function PlaybackSection() {
           setDraft(saved);
           save.reset();
         }}
-        onSave={() => save.mutate(draft)}
+        onSave={() =>
+          save.mutate(draft, {
+            onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["ffmpeg"] }),
+          })
+        }
       />
     </Stack>
   );

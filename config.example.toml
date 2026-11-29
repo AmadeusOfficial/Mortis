@@ -212,6 +212,14 @@ nfo_single_studio = false
 # [sources.bangumi]
 # limit = 10
 
+[playback]
+# 本机播放插件 id，留空用第一个可用的
+player = ""
+# 网页播放插件 id，留空不在网页里播放
+web_player = ""
+# ffmpeg 的路径，留空查 PATH。换容器要用，不随程序一起发布
+ffmpeg = ""
+
 [plugins]
 # 停用的插件 id
 disabled = []

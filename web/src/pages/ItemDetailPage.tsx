@@ -29,6 +29,7 @@ import {
   arrangeItem,
   fetchItem,
   fetchItemArrangePreview,
+  fetchSettings,
   fetchSources,
   rematchItem,
   rematchItemToSource,
@@ -244,6 +245,8 @@ export function ItemDetailPage() {
     );
   });
   const player = usePlayItem();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
+  const hasWebPlayer = Boolean(settings.data?.playback.web_player);
   const scrape = useMutation({
     mutationFn: () => scrapeItem(id, true),
     onSuccess: ({ task_id }) => watcher.watch(task_id),
@@ -620,7 +623,25 @@ export function ItemDetailPage() {
                   </Button>
                 </>
               ) : (
-                canPlay && (
+                canPlay &&
+                (hasWebPlayer ? (
+                  <>
+                    <Button
+                      component={Link}
+                      to={`/play/${detail.id}`}
+                      leftSection={<IconPlay size={16} />}
+                    >
+                      网页播放
+                    </Button>
+                    <Button
+                      variant="default"
+                      loading={player.playingId === detail.id}
+                      onClick={() => player.play(detail.id, detail.title)}
+                    >
+                      本机播放
+                    </Button>
+                  </>
+                ) : (
                   <Button
                     leftSection={<IconPlay size={16} />}
                     loading={player.playingId === detail.id}
@@ -628,7 +649,7 @@ export function ItemDetailPage() {
                   >
                     播放
                   </Button>
-                )
+                ))
               )}
               {canScrape && (
                 <Button
@@ -1020,12 +1041,16 @@ export function ItemDetailPage() {
             seasons={detail.seasons}
             showMissing={detail.show_missing_effective ?? true}
             playingId={player.playingId}
-            onPlayEpisode={(episode) =>
+            onPlayEpisode={(episode) => {
+              if (hasWebPlayer) {
+                void navigate(`/play/${episode.id}`);
+                return;
+              }
               player.play(
                 episode.id,
                 `第 ${episode.number ?? "?"} 集 ${episode.title}`,
-              )
-            }
+              );
+            }}
           />
         </div>
       )}
@@ -1165,12 +1190,18 @@ export function ItemDetailPage() {
                           aria-label={`播放第 ${episode.number ?? "?"} 集`}
                           title="播放"
                           loading={player.playingId === episode.id}
-                          onClick={() =>
+                          onClick={() => {
+                            if (hasWebPlayer) {
+                              void navigate(
+                                `/play/${episode.id}?file_id=${file.id}`,
+                              );
+                              return;
+                            }
                             player.play(
                               episode.id,
                               `第 ${episode.number ?? "?"} 集 ${episode.title}`,
-                            )
-                          }
+                            );
+                          }}
                         >
                           <IconPlay size={15} />
                         </ActionIcon>
@@ -1420,9 +1451,13 @@ export function ItemDetailPage() {
         <SeasonDetailView
           detail={detail}
           playingId={player.playingId}
-          onPlayEpisode={(ep) =>
-            player.play(ep.id, `第 ${ep.number ?? "?"} 集 ${ep.title}`)
-          }
+          onPlayEpisode={(ep) => {
+            if (hasWebPlayer) {
+              void navigate(`/play/${ep.id}`);
+              return;
+            }
+            player.play(ep.id, `第 ${ep.number ?? "?"} 集 ${ep.title}`);
+          }}
           onPickPoster={
             posterPick !== undefined ? () => setPicking("poster") : undefined
           }

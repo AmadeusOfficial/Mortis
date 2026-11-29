@@ -4,11 +4,13 @@ import { Layout } from "./Layout";
 import { ItemDetailPage } from "./pages/ItemDetailPage";
 import { LibrariesPage } from "./pages/LibrariesPage";
 import { LibraryWallPage } from "./pages/LibraryWallPage";
+import { PlayPage } from "./pages/PlayPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TasksPage } from "./pages/TasksPage";
 import { UnmatchedPage } from "./pages/UnmatchedPage";
 
 export const router = createBrowserRouter([
+  { path: "/play/:itemId", element: <PlayPage /> },
   {
     path: "/",
     element: <Layout />,
