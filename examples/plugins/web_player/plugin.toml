@@ -1,0 +1,7 @@
+id = "amadeus.web_player"
+name = "网页播放器"
+version = "0.1.0"
+
+[mortis]
+api_version = 1
+min_mortis_version = "0.2.10"

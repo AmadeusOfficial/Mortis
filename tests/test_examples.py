@@ -15,7 +15,12 @@ from mortis.services import KeyedLocks
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples" / "plugins"
-NAMES = ("hello_source", "tag_rules")
+NAMES = ("hello_source", "tag_rules", "web_player")
+EXPECTED_IDS = {
+    "hello_source": "example.hello_source",
+    "tag_rules": "example.tag_rules",
+    "web_player": "amadeus.web_player",
+}
 
 
 def test_examples_load_through_the_registry_without_errors(tmp_path: Path) -> None:
@@ -28,11 +33,18 @@ def test_examples_load_through_the_registry_without_errors(tmp_path: Path) -> No
     registry.load()
     infos = {info.id: info for info in registry.all()}
     # 钩子不单独占注册表的一条，跟着包走
-    assert set(infos) == {"example.hello_source", "example.tag_rules", "example.tag_rules_films"}
+    assert set(infos) == {
+        "example.hello_source",
+        "example.tag_rules",
+        "example.tag_rules_films",
+        "amadeus.web_player",
+    }
     assert all(info.error is None and info.origin == "user" for info in infos.values())
     assert infos["example.hello_source"].capabilities == ("source",)
     assert infos["example.tag_rules"].capabilities == ("source", "hook")
     assert infos["example.tag_rules_films"].parent == "example.tag_rules"
+    assert infos["amadeus.web_player"].capabilities == ("player",)
+    assert infos["amadeus.web_player"].plugin.stream_kinds == ("direct", "remux")
     hooks = registry.subscribers("scrape.finished", "movie")
     assert [(s.plugin_id, s.hook.id, s.entry.writes) for s in hooks] == [
         ("example.tag_rules", "example.tag_rules_tagger", ("tags:keyword",))
@@ -48,7 +60,7 @@ def test_examples_go_through_the_import_flow(name: str, tmp_path: Path) -> None:
     registry = PluginRegistry([(user_dir, "user")])
     installer = PluginInstaller(user_dir, registry, KeyedLocks(), registry.load)
     preview = installer.inspect([result.path.read_bytes()])
-    assert preview.id == f"example.{name}" and preview.existing is None
+    assert preview.id == EXPECTED_IDS[name] and preview.existing is None
     installed = installer.confirm(preview.token)
     assert not installed.replaced
     info = registry.get(preview.id)
@@ -71,5 +83,6 @@ def test_examples_own_tests_pass() -> None:
 def test_examples_are_not_shipped_or_loaded_as_builtin() -> None:
     script = (ROOT / "scripts" / "build_windows.ps1").read_text(encoding="utf-8")
     assert not re.search(r"examples", script, re.IGNORECASE)
-    assert not (ROOT / "plugins" / "hello_source").exists()
+    for name in NAMES:
+        assert not (ROOT / "plugins" / name).exists()
     assert not any(path.name.startswith("example") for path in (ROOT / "plugins").iterdir())
