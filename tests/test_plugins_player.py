@@ -8,7 +8,7 @@ import pytest
 from pydantic import BaseModel
 
 from mortis.config.models import AppConfig
-from mortis.plugin_api import PlayerError, PlayerPlugin
+from mortis.plugin_api import PlayerError, PlayerPlugin, StreamPlan
 from mortis.plugins import launch as launch_module
 from mortis.plugins.host import plugin_settings
 from mortis.plugins.launch import SystemLauncher
@@ -292,3 +292,86 @@ def test_bundled_players_pass_import_check() -> None:
 def test_kind_is_ignored(tmp_path: Path) -> None:
     _write(tmp_path, "odd", "stream", PLAYER)
     assert read_manifest(tmp_path / "odd").id == "odd"
+
+
+STREAMER = """
+from mortis.plugin_api import PlayerPlugin, StreamPlan
+
+
+class Web(PlayerPlugin):
+    id = "web_only"
+    name = "网页播放器"
+    stream_kinds = ("direct", "remux")
+
+    def play(self, host, path):
+        raise AssertionError("网页播放器不该被调用 play")
+
+    def stream(self, host, path):
+        if path.endswith(".mkv"):
+            return StreamPlan(mode="remux", note="换成 MP4 容器，画面不变")
+        return StreamPlan(mode="direct")
+
+
+PLUGIN = Web()
+"""
+
+
+def test_player_declares_stream_kinds_and_plans(tmp_path: Path) -> None:
+    _write(tmp_path, "web_only", "player", STREAMER)
+    registry = PluginRegistry([(tmp_path, "builtin")])
+    registry.load()
+    plugin = registry.player("web_only")
+    assert plugin is not None
+    assert plugin.stream_kinds == ("direct", "remux")
+    launcher = FakeLauncher()
+    host = _host(plugin, {}, launcher)
+    assert plugin.stream(host, r"D:\电影\a.mp4") == StreamPlan(mode="direct")
+    plan = plugin.stream(host, r"D:\电影\a.mkv")
+    assert plan is not None and plan.mode == "remux"
+    assert plan.note == "换成 MP4 容器，画面不变"
+    assert launcher.launched == [] and launcher.opened == []
+
+
+def test_system_player_does_not_do_web_playback() -> None:
+    plugin = _bundled("system_player").PLUGIN
+    assert plugin.stream_kinds == ()
+    assert plugin.stream(_host(plugin, {}, FakeLauncher()), r"D:\电影\a.mkv") is None
+
+
+@pytest.mark.parametrize("kinds", ['("direct", "hls")', '["direct"]', '"direct"'])
+def test_stream_kinds_must_be_tuple_of_known_modes(tmp_path: Path, kinds: str) -> None:
+    code = (
+        "from mortis.plugin_api import PlayerPlugin\n\n"
+        "class Bad(PlayerPlugin):\n"
+        '    id = "bad_stream"\n'
+        '    name = "坏"\n'
+        f"    stream_kinds = {kinds}\n\n"
+        "    def play(self, host, path):\n"
+        "        pass\n\n"
+        "PLUGIN = Bad()\n"
+    )
+    _write(tmp_path, "bad_stream", "player", code)
+    registry = PluginRegistry([(tmp_path, "builtin")])
+    registry.load()
+    info = registry.get("bad_stream")
+    assert info is not None and info.error is not None
+    assert "stream_kinds" in info.error
+
+
+def test_empty_stream_kinds_is_allowed(tmp_path: Path) -> None:
+    code = (
+        "from mortis.plugin_api import PlayerPlugin\n\n"
+        "class Local(PlayerPlugin):\n"
+        '    id = "local_only"\n'
+        '    name = "只本机"\n\n'
+        "    def play(self, host, path):\n"
+        "        pass\n\n"
+        "PLUGIN = Local()\n"
+    )
+    _write(tmp_path, "local_only", "player", code)
+    registry = PluginRegistry([(tmp_path, "builtin")])
+    registry.load()
+    info = registry.get("local_only")
+    assert info is not None and info.error is None
+    assert info.plugin is not None and info.plugin.stream_kinds == ()
+

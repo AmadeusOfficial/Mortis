@@ -105,6 +105,7 @@ class Subscriber:
 
 
 FILE_KINDS = frozenset({"video", "game"})
+STREAM_KINDS = frozenset({"direct", "remux"})
 
 
 def _ordered(found: Iterable[str]) -> tuple[Capability, ...]:
@@ -161,6 +162,11 @@ def _validate_player_object(plugin: object, label: str = "PLUGIN") -> PlayerPlug
     kinds = plugin.file_kinds
     if not isinstance(kinds, tuple) or not kinds or any(kind not in FILE_KINDS for kind in kinds):
         raise PluginLoadError(f"{plugin.id} 的 file_kinds 只能是 video、game 组成的元组")
+    streams = plugin.stream_kinds
+    if not isinstance(streams, tuple) or any(kind not in STREAM_KINDS for kind in streams):
+        raise PluginLoadError(
+            f"{plugin.id} 的 stream_kinds 只能是 direct、remux 组成的元组（空元组表示不做网页播放）"
+        )
     return plugin
 
 

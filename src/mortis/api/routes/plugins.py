@@ -105,6 +105,8 @@ class PluginOut(BaseModel):
     available: bool | None = None
     detected_path: str | None = None
     file_kinds: list[str] | None = None
+    stream_kinds: list[str] | None = None
+    """只有播放插件有：能做哪种网页播放，空列表表示不做。"""
 
 
 class AccountOut(BaseModel):
@@ -232,6 +234,7 @@ def _player_out(services: Services, plugin: PlayerPlugin, out: PluginOut) -> Plu
         if key not in PLAYER_HOST_KEYS
     }
     out.file_kinds = list(plugin.file_kinds)
+    out.stream_kinds = list(plugin.stream_kinds)
     out.notice = unavailable_reason(plugin, host)
     out.available = out.notice is None
     try:

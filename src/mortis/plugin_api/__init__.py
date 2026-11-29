@@ -122,6 +122,7 @@ __all__ = [
     "SourceAuthError",
     "SourceError",
     "SourcePlugin",
+    "StreamPlan",
     "TagResult",
     "TaskFailed",
 ]
@@ -145,6 +146,18 @@ class PlayerError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+class StreamPlan(BaseModel):
+    """网页播放这一个文件的方式。插件只描述方式，文件字节由宿主发出。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["direct", "remux"]
+    """direct：宿主把原文件按 Range 发给页面。remux：宿主用 ffmpeg 复制码流换容器成 fMP4。"""
+
+    note: str = ""
+    """给用户看的一句话，显示在播放页里，比如「MKV 换成 MP4 容器，画面不变」。"""
 
 
 class NoSettings(BaseModel):
@@ -314,6 +327,8 @@ class PlayerPlugin(ABC):
     name: ClassVar[str]
     Settings: ClassVar[type[BaseModel]] = NoSettings
     file_kinds: ClassVar[tuple[str, ...]] = ("video",)
+    stream_kinds: ClassVar[tuple[str, ...]] = ()
+    """能做的网页播放方式，取值为 "direct"、"remux"，可同时有。空表示不在网页里播放。"""
 
     def available(self, host: PlayerHost) -> bool:
         return self.unavailable_reason(host) is None
@@ -339,6 +354,14 @@ class PlayerPlugin(ABC):
 
         video 插件收到视频文件的绝对路径；game 插件收到要启动的程序的绝对路径。
         """
+
+    def stream(self, host: PlayerHost, path: str) -> StreamPlan | None:
+        """网页播放时这个文件怎么播；返回 None 表示这一条不在网页里播。
+
+        宿主调这个方法时已经确认文件存在。不要在这里开进程、读文件内容或联网：
+        只按扩展名和设置给方式，真正的编码检查由宿主做。
+        """
+        return None
 
 
 class HookPlugin(ABC):
