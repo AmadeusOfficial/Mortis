@@ -474,7 +474,13 @@ class PlaybackConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     player: str = Field(default="", pattern=r"^([a-z][a-z0-9_]*)?$")
-    """播放插件 id；空字符串表示用第一个可用的播放插件。"""
+    """本机播放插件 id；空字符串表示用第一个可用的播放插件。"""
+
+    web_player: str = Field(default="", pattern=r"^([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?)?$")
+    """网页播放插件 id；空字符串表示不在网页里播放，详情页不显示网页播放按钮。"""
+
+    ffmpeg: str = ""
+    """ffmpeg 的路径；留空时查 PATH。不随程序包发布，找不到时网页播放只做直连。"""
 
 
 class AiConfig(BaseModel):

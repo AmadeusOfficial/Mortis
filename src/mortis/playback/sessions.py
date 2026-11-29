@@ -1,0 +1,226 @@
+"""网页播放的会话：准备一次播放需要的流，记进度，播完清理临时文件。
+
+会话只活在进程内存里，重启就没了；临时目录在启动时整个清空。
+"""
+
+import logging
+import shutil
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from mortis.config.store import ConfigStore
+from mortis.errors import UserError
+from mortis.playback.ffmpeg import (
+    AUDIO_OK,
+    VIDEO_OK,
+    Ffmpeg,
+    FfmpegError,
+    locate,
+    probe,
+    remux,
+)
+from mortis.plugin_api import StreamPlan
+
+logger = logging.getLogger("mortis.playback")
+
+MAX_SESSIONS = 4
+"""同时最多准备或保留几个网页播放会话。"""
+
+IDLE_SECONDS = 1800
+"""就绪的会话超过这么久没被访问就清掉。"""
+
+PREPARING_STATE = "preparing"
+READY_STATE = "ready"
+FAILED_STATE = "failed"
+
+_NO_FFMPEG_MESSAGE = (
+    "这台机器上没有 ffmpeg，网页播放只能放 MP4/WebM。"
+    "在设置的「播放」里填 ffmpeg 的路径，或者装上 ffmpeg"
+)
+
+
+@dataclass
+class Session:
+    id: str
+    item_id: int
+    file_id: int
+    path: str
+    player_id: str
+    mode: str
+    note: str
+    state: str = READY_STATE
+    progress: float = 1.0
+    error: str | None = None
+    folder: Path | None = None
+    touched_at: float = field(default_factory=time.monotonic)
+
+    def touch(self) -> None:
+        self.touched_at = time.monotonic()
+
+
+class PlaybackSessions:
+    """会话表。转封装在后台线程里跑，HTTP 只读状态。"""
+
+    def __init__(
+        self,
+        root: Path,
+        store: ConfigStore,
+        tool_factory: Callable[[str], Ffmpeg | None] | None = None,
+    ) -> None:
+        self.root = root
+        self._store = store
+        self._tool_factory = tool_factory or locate
+        self._lock = threading.Lock()
+        self._sessions: dict[str, Session] = {}
+        shutil.rmtree(root, ignore_errors=True)
+
+    def ffmpeg(self) -> Ffmpeg | None:
+        return self._tool_factory(self._store.load_config().playback.ffmpeg)
+
+    def open(
+        self,
+        *,
+        item_id: int,
+        file_id: int,
+        path: str,
+        player_id: str,
+        plan: StreamPlan,
+    ) -> Session:
+        session = Session(
+            id=uuid.uuid4().hex,
+            item_id=item_id,
+            file_id=file_id,
+            path=path,
+            player_id=player_id,
+            mode=plan.mode,
+            note=plan.note,
+        )
+        tool: Ffmpeg | None = None
+        if plan.mode != "direct":
+            tool = self.ffmpeg()
+            if tool is None:
+                session.state = FAILED_STATE
+                session.progress = 0.0
+                session.error = _NO_FFMPEG_MESSAGE
+            else:
+                session.state = PREPARING_STATE
+                session.progress = 0.0
+        with self._lock:
+            stale_folders = self._sweep_locked()
+            if len(self._sessions) >= MAX_SESSIONS:
+                raise UserError(
+                    f"同时最多准备 {MAX_SESSIONS} 个网页播放，先关掉别的播放页再试",
+                    status_code=409,
+                )
+            self._sessions[session.id] = session
+        for stale_folder in stale_folders:
+            shutil.rmtree(stale_folder, ignore_errors=True)
+        if tool is not None:
+            threading.Thread(
+                target=self._prepare,
+                args=(session, tool),
+                name=f"playback-{session.id[:6]}",
+                daemon=True,
+            ).start()
+        return session
+
+    def get(self, session_id: str) -> Session | None:
+        with self._lock:
+            stale_folders = self._sweep_locked()
+            session = self._sessions.get(session_id)
+            if session is not None:
+                session.touch()
+        for stale_folder in stale_folders:
+            shutil.rmtree(stale_folder, ignore_errors=True)
+        return session
+
+    def close(self, session_id: str) -> None:
+        with self._lock:
+            session = self._sessions.pop(session_id, None)
+        if session is not None and session.folder is not None:
+            shutil.rmtree(session.folder, ignore_errors=True)
+
+    def close_all(self) -> None:
+        with self._lock:
+            sessions = list(self._sessions.values())
+            self._sessions.clear()
+        for session in sessions:
+            if session.folder is not None:
+                shutil.rmtree(session.folder, ignore_errors=True)
+
+    def sweep(self) -> None:
+        with self._lock:
+            stale_folders = self._sweep_locked()
+        for stale_folder in stale_folders:
+            shutil.rmtree(stale_folder, ignore_errors=True)
+
+    def _sweep_locked(self) -> list[Path]:
+        now = time.monotonic()
+        stale = [
+            key
+            for key, session in self._sessions.items()
+            if session.state != PREPARING_STATE and now - session.touched_at > IDLE_SECONDS
+        ]
+        folders: list[Path] = []
+        for key in stale:
+            session = self._sessions.pop(key)
+            if session.folder is not None:
+                folders.append(session.folder)
+        return folders
+
+    def _prepare(self, session: Session, tool: Ffmpeg) -> None:
+        """后台跑一次换容器。失败时把原因写进会话，播放页显示出来。"""
+        folder: Path | None = None
+        try:
+            source = Path(session.path)
+            info = probe(source, tool)
+            if info.video not in VIDEO_OK:
+                raise FfmpegError(
+                    f"视频编码是 {info.video}，浏览器解不了。请用本机播放器打开这个文件"
+                )
+            if info.audio is not None and info.audio not in AUDIO_OK:
+                raise FfmpegError(
+                    f"音轨编码是 {info.audio}，浏览器解不了。请用本机播放器打开这个文件"
+                )
+            with self._lock:
+                if self._sessions.get(session.id) is not session:
+                    return
+            folder = self.root / session.id
+            remux(
+                source,
+                folder,
+                tool,
+                info.duration,
+                lambda value: setattr(session, "progress", value),
+            )
+            with self._lock:
+                still_open = self._sessions.get(session.id) is session
+                if still_open:
+                    session.folder = folder
+                    session.progress = 1.0
+                    session.state = READY_STATE
+                    session.touch()
+            if not still_open:
+                shutil.rmtree(folder, ignore_errors=True)
+                return
+            logger.info("换容器完成 %s", source)
+        except FfmpegError as error:
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+            with self._lock:
+                session.error = error.message
+                session.state = FAILED_STATE
+                session.touch()
+            logger.warning("换容器失败 %s：%s", session.path, error.message)
+        except Exception as error:  # noqa: BLE001 - 后台线程里的错误只能记下来
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+            with self._lock:
+                session.error = f"{type(error).__name__}: {error}"
+                session.state = FAILED_STATE
+                session.touch()
+            logger.exception("换容器出错 %s", session.path)
