@@ -213,3 +213,13 @@ def test_invalid_segment_name_rejected(app: FastAPI, client: TestClient, tmp_pat
     sid = client.post(f"/api/items/{item_id}/play-web", json={}).json()["session_id"]
     assert client.get(f"/api/playback/sessions/{sid}/other.txt").status_code == 404
     assert client.get(f"/api/playback/sessions/{sid}/seg_bad.m4s").status_code == 404
+
+
+def test_local_play_skips_web_only_player_when_auto_selecting(
+    app: FastAPI, client: TestClient, tmp_path: Path
+) -> None:
+    library = _library(client, tmp_path)
+    item_id, _ = _movie_with_video(app, library, tmp_path / "电影库" / "a.mp4")
+    response = client.post(f"/api/items/{item_id}/play", json={})
+    assert response.status_code == 200
+    assert response.json()["player"] == "system_player"

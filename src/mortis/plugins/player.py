@@ -153,7 +153,7 @@ def choose_player(
             raise UserError(f"{plugin.name} 不可用：{reason}", status_code=503)
         return plugin, host
     for plugin in registry.players():
-        if not opens(plugin, "video"):
+        if not opens(plugin, "video") or plugin.stream_kinds:
             continue
         host = player_host(plugin, launcher, store)
         if unavailable_reason(plugin, host) is None:

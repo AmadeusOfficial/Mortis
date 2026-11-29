@@ -54,6 +54,41 @@ function isLikelyDirect(path: string): boolean {
   return DIRECT_EXTS.has(fileExt(path));
 }
 
+interface SubtitleCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+const VTT_TIME_RE =
+  /^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})/;
+
+function parseVttTime(h: string | undefined, m: string, s: string, ms: string): number {
+  return (h ? Number(h) : 0) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000;
+}
+
+function parseWebVtt(vtt: string): SubtitleCue[] {
+  const lines = vtt.replace(/\r\n/g, "\n").split("\n");
+  const cues: SubtitleCue[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = VTT_TIME_RE.exec(lines[i].trim());
+    if (!match) continue;
+    const start = parseVttTime(match[1], match[2], match[3], match[4]);
+    const end = parseVttTime(match[5], match[6], match[7], match[8]);
+    const textLines: string[] = [];
+    i += 1;
+    while (i < lines.length && lines[i].trim() !== "") {
+      textLines.push(lines[i].replace(/<[^>]+>/g, ""));
+      i += 1;
+    }
+    const text = textLines.join("\n").trim();
+    if (text) {
+      cues.push({ start, end, text });
+    }
+  }
+  return cues;
+}
+
 function formatVideoTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) {
     return "00:00";
@@ -187,6 +222,7 @@ export function PlayPage() {
   // 字幕状态
   const [activeSubId, setActiveSubId] = useState<string | null>(null);
   const [subMenuOpen, setSubMenuOpen] = useState(false);
+  const [subCues, setSubCues] = useState<SubtitleCue[]>([]);
 
   // 抽屉与浮层状态
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -802,10 +838,41 @@ export function PlayPage() {
   const activeSub = subtitles.find((s) => s.id === activeSubId) ?? null;
   const activeSubUrl =
     readySession !== null && activeSub !== null
-      ? `/api/playback/sessions/${readySession.session_id}/subtitles/${activeSub.id}.vtt${
-          streamOffset > 0.05 ? `?offset=${streamOffset.toFixed(2)}` : ""
-        }`
+      ? `/api/playback/sessions/${readySession.session_id}/subtitles/${activeSub.id}.vtt`
       : null;
+
+  // 拉取 WebVTT 并解析成时间轴字幕，彻底摆脱浏览器原生 <track> 在流式 fMP4 下的渲染兼容问题。
+  useEffect(() => {
+    if (activeSubUrl === null) {
+      setSubCues([]);
+      return;
+    }
+    let cancelled = false;
+    setSubCues([]);
+    void fetch(activeSubUrl)
+      .then((res) => (res.ok ? res.text() : ""))
+      .then((text) => {
+        if (!cancelled) {
+          setSubCues(text ? parseWebVtt(text) : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSubCues([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSubUrl]);
+
+  const activeCueTexts = useMemo(() => {
+    if (subCues.length === 0 || isOverlayState) {
+      return [];
+    }
+    const now = streamOffset + currentTime;
+    return subCues.filter((c) => now >= c.start && now <= c.end).map((c) => c.text);
+  }, [subCues, isOverlayState, streamOffset, currentTime]);
 
   return (
     <div
@@ -881,18 +948,16 @@ export function PlayPage() {
             onError={() =>
               setPlayerError("播放失败：容器或编码这个浏览器解不了，请改用本机播放器")
             }
-          >
-            {activeSub !== null && activeSubUrl !== null && (
-              <track
-                key={`${readySession.session_id}-${activeSub.id}-${streamOffset.toFixed(2)}`}
-                kind="subtitles"
-                label={activeSub.label}
-                srcLang={activeSub.language || "zh"}
-                src={activeSubUrl}
-                default
-              />
-            )}
-          </video>
+          />
+        )}
+        {activeCueTexts.length > 0 && (
+          <div className={styles.subtitleOverlay} aria-live="off">
+            {activeCueTexts.map((text, idx) => (
+              <div key={idx} className={styles.subtitleLine}>
+                {text}
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
