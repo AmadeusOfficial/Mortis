@@ -21,6 +21,7 @@ from mortis.api.routes import items as item_routes
 from mortis.api.routes import libraries as library_routes
 from mortis.api.routes import output as output_routes
 from mortis.api.routes import play as play_routes
+from mortis.api.routes import playback as playback_routes
 from mortis.api.routes import plugins as plugin_routes
 from mortis.api.routes import schedules as schedule_routes
 from mortis.api.routes import settings as settings_routes
@@ -36,6 +37,7 @@ from mortis.db.migrate import upgrade_database
 from mortis.errors import UserError
 from mortis.files.trash import SystemTrash, Trash
 from mortis.organize import watch
+from mortis.playback import PlaybackSessions
 from mortis.plugins.launch import Launcher, SystemLauncher
 from mortis.plugins.registry import PluginRegistry, plugin_folders
 from mortis.services import Services
@@ -106,6 +108,7 @@ def create_app(
         launcher=launcher if launcher is not None else SystemLauncher(),
         trash=trash if trash is not None else SystemTrash(),
     )
+    playback = PlaybackSessions(resolved.data_dir / "cache" / "playback", config_store)
     runner = TaskRunner(
         session_factory,
         services,
@@ -137,6 +140,7 @@ def create_app(
             scheduler.stop()
             runner.stop()
             engine.dispose()
+            playback.close_all()
 
     app = FastAPI(title=PRODUCT_NAME, version=get_version(), lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=_allowed_hosts(resolved.host))
@@ -145,6 +149,7 @@ def create_app(
     app.state.config_store = config_store
     app.state.http_transport = http_transport
     app.state.services = services
+    app.state.playback = playback
     app.state.task_runner = runner
     app.state.scheduler = scheduler
     app.state.watch_manager = watcher
@@ -180,6 +185,7 @@ def create_app(
     app.include_router(item_routes.router)
     app.include_router(output_routes.router)
     app.include_router(play_routes.router)
+    app.include_router(playback_routes.router)
     app.include_router(image_routes.router)
     app.include_router(tmdb_routes.router)
     app.include_router(plugin_routes.router)

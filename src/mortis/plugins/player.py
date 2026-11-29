@@ -102,6 +102,40 @@ def video_player_problem(registry: PluginRegistry, player_id: str) -> tuple[str,
     return None
 
 
+def web_player_problem(registry: PluginRegistry, player_id: str) -> tuple[str, bool] | None:
+    """设置里选的网页播放插件为什么用不了；第二项为真表示该换一个插件。"""
+    plugin = registry.player(player_id)
+    if plugin is None:
+        info = registry.get(player_id)
+        if info is None or not _is_player(info):
+            return f"没有网页播放插件「{player_id}」", True
+        if not info.enabled:
+            return f"网页播放插件「{info.name}」已停用", False
+        return f"网页播放插件「{info.name}」没有加载：{info.error}", False
+    if not opens(plugin, "video") or not plugin.stream_kinds:
+        return f"播放插件「{plugin.name}」不支持网页播放", True
+    return None
+
+
+def choose_web_player(
+    registry: PluginRegistry, launcher: Launcher, store: ConfigStore
+) -> tuple[PlayerPlugin, PluginPlayerHost]:
+    """网页播放用的插件。必须在设置里选，没有默认：没选时不显示网页播放。"""
+    chosen = store.load_config().playback.web_player
+    if not chosen:
+        raise UserError("没有选网页播放插件，在设置的「播放」里选一个", status_code=503)
+    problem = web_player_problem(registry, chosen)
+    plugin = registry.player(chosen)
+    if problem is not None or plugin is None:
+        message, switch = problem or (f"没有网页播放插件「{chosen}」", True)
+        raise UserError(message + (SWITCH_HINT if switch else ""), status_code=503)
+    host = player_host(plugin, launcher, store)
+    reason = unavailable_reason(plugin, host)
+    if reason is not None:
+        raise UserError(f"{plugin.name} 不可用：{reason}", status_code=503)
+    return plugin, host
+
+
 def choose_player(
     registry: PluginRegistry, launcher: Launcher, store: ConfigStore
 ) -> tuple[PlayerPlugin, PluginPlayerHost]:

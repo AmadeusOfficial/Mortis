@@ -304,9 +304,17 @@ def test_system_player_and_plugin_errors(
     _video(app, library, movie, video)
     store = ConfigStore(data_dir)
 
-    assert client.get("/api/settings").json()["playback"] == {"player": ""}
+    assert client.get("/api/settings").json()["playback"] == {
+        "player": "",
+        "web_player": "",
+        "ffmpeg": "",
+    }
     saved = client.put("/api/settings/playback", json={"player": "system_player"})
-    assert saved.status_code == 200 and saved.json()["playback"] == {"player": "system_player"}
+    assert saved.status_code == 200 and saved.json()["playback"] == {
+        "player": "system_player",
+        "web_player": "",
+        "ffmpeg": "",
+    }
     response = client.post(f"/api/items/{movie}/play")
     assert response.json()["player_name"] == "系统默认播放器"
     assert launcher.opened == [str(video)] and launcher.launched == []
@@ -388,6 +396,10 @@ def test_plugins_list_shows_player_status(
     assert rejected.status_code == 422
     assert rejected.json()["detail"] == "这个插件没有密钥"
 
-    assert client.get("/api/settings").json()["playback"] == {"player": "fake_player"}
+    assert client.get("/api/settings").json()["playback"] == {
+        "player": "fake_player",
+        "web_player": "",
+        "ffmpeg": "",
+    }
     bad = client.put("/api/settings/playback", json={"player": "Bad Id"})
     assert bad.status_code == 422
