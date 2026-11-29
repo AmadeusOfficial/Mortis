@@ -66,6 +66,7 @@ class Session:
     remuxing: bool = False
     tool: Ffmpeg | None = field(default=None, repr=False)
     subtitle_cache: dict[str, str] = field(default_factory=dict, repr=False)
+    subtitle_inflight: set[str] = field(default_factory=set, repr=False)
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     thread: threading.Thread | None = field(default=None, repr=False)
 
@@ -159,36 +160,111 @@ class PlaybackSessions:
             shutil.rmtree(stale_folder, ignore_errors=True)
         return session
 
-    def get_subtitle_vtt(self, session: Session, sub_id: str, offset: float = 0.0) -> str:
-        """提取指定字幕的 WebVTT（带内存缓存）并按起跳时间偏移。"""
+    def _start_full_subtitle_extract(
+        self,
+        session: Session,
+        cache_key: str,
+        track: SubtitleTrack,
+        tool: Ffmpeg | None,
+        *,
+        as_ass: bool,
+    ) -> None:
+        """在后台线程提取整条内嵌字幕并写入缓存，避免阻塞首次字幕显示。"""
+        with self._lock:
+            if cache_key in session.subtitle_cache or cache_key in session.subtitle_inflight:
+                return
+            session.subtitle_inflight.add(cache_key)
+
+        def _worker() -> None:
+            try:
+                if session.stop_event.is_set():
+                    return
+                video = Path(session.path)
+                content = (
+                    extract_ass(video, track, tool)
+                    if as_ass
+                    else extract_webvtt(video, track, tool)
+                )
+                with self._lock:
+                    if not session.stop_event.is_set():
+                        session.subtitle_cache[cache_key] = content
+            except Exception as error:  # noqa: BLE001
+                logger.warning("后台提取完整字幕失败 %s (%s)：%s", session.path, track.id, error)
+            finally:
+                with self._lock:
+                    session.subtitle_inflight.discard(cache_key)
+
+        threading.Thread(target=_worker, daemon=True, name=f"sub-{session.id[:6]}-{track.id}").start()
+
+    def get_subtitle_vtt(
+        self,
+        session: Session,
+        sub_id: str,
+        offset: float = 0.0,
+        start: float | None = None,
+    ) -> tuple[str, bool]:
+        """提取指定字幕的 WebVTT，返回 (文本, 是否完整整片)。"""
         track = next((t for t in session.subtitles if t.id == sub_id), None)
         if track is None:
             raise UserError("没有这条字幕", status_code=404)
         cached = session.subtitle_cache.get(sub_id)
-        if cached is None:
-            tool = session.tool or self.ffmpeg()
+        if cached is not None:
+            return shift_webvtt(cached, offset), True
+        tool = session.tool or self.ffmpeg()
+        if track.source == "embedded" and start is not None:
             try:
-                cached = extract_webvtt(Path(session.path), track, tool)
+                partial = extract_webvtt(
+                    Path(session.path),
+                    track,
+                    tool,
+                    start=max(0.0, start - 5.0),
+                    duration=240.0,
+                )
             except FfmpegError as error:
                 raise UserError(error.message, status_code=502) from None
-            session.subtitle_cache[sub_id] = cached
-        return shift_webvtt(cached, offset)
+            self._start_full_subtitle_extract(session, sub_id, track, tool, as_ass=False)
+            return shift_webvtt(partial, offset), False
+        try:
+            cached = extract_webvtt(Path(session.path), track, tool)
+        except FfmpegError as error:
+            raise UserError(error.message, status_code=502) from None
+        session.subtitle_cache[sub_id] = cached
+        return shift_webvtt(cached, offset), True
 
-    def get_subtitle_ass(self, session: Session, sub_id: str) -> str:
-        """原样提取指定 ASS/SSA 字幕脚本（带内存缓存）。"""
+    def get_subtitle_ass(
+        self,
+        session: Session,
+        sub_id: str,
+        start: float | None = None,
+    ) -> tuple[str, bool]:
+        """原样提取指定 ASS/SSA 字幕脚本，返回 (文本, 是否完整整片)。"""
         track = next((t for t in session.subtitles if t.id == sub_id), None)
         if track is None:
             raise UserError("没有这条字幕", status_code=404)
         cache_key = f"ass:{sub_id}"
         cached = session.subtitle_cache.get(cache_key)
-        if cached is None:
-            tool = session.tool or self.ffmpeg()
+        if cached is not None:
+            return cached, True
+        tool = session.tool or self.ffmpeg()
+        if track.source == "embedded" and start is not None:
             try:
-                cached = extract_ass(Path(session.path), track, tool)
+                partial = extract_ass(
+                    Path(session.path),
+                    track,
+                    tool,
+                    start=max(0.0, start - 5.0),
+                    duration=240.0,
+                )
             except FfmpegError as error:
                 raise UserError(error.message, status_code=502) from None
-            session.subtitle_cache[cache_key] = cached
-        return cached
+            self._start_full_subtitle_extract(session, cache_key, track, tool, as_ass=True)
+            return partial, False
+        try:
+            cached = extract_ass(Path(session.path), track, tool)
+        except FfmpegError as error:
+            raise UserError(error.message, status_code=502) from None
+        session.subtitle_cache[cache_key] = cached
+        return cached, True
 
     def get(self, session_id: str) -> Session | None:
         with self._lock:

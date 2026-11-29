@@ -589,7 +589,8 @@
   width: min(840px, calc(100vw - 448px));
 }
 
-.cinema.controlsHidden .bottomDock {
+.cinema.controlsHidden .bottomDock,
+.cinema.dockHidden .bottomDock {
   opacity: 0;
   transform: translate(-50%, 16px);
   pointer-events: none;
@@ -1305,7 +1306,8 @@
   transition: bottom 320ms var(--ease-out);
 }
 
-.cinema.controlsHidden .subtitleOverlay {
+.cinema.controlsHidden .subtitleOverlay,
+.cinema.dockHidden .subtitleOverlay {
   bottom: 44px;
 }
 

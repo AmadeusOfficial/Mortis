@@ -280,8 +280,15 @@ def stream_fmp4_argv(path: Path, ffmpeg: Ffmpeg, start_seconds: float = 0.0) -> 
     return ffmpeg.argv(*args)
 
 
-def extract_webvtt(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> str:
-    """提取或转换字幕为标准 WebVTT 文本。"""
+def extract_webvtt(
+    video: Path,
+    track: SubtitleTrack,
+    ffmpeg: Ffmpeg | None,
+    *,
+    start: float | None = None,
+    duration: float | None = None,
+) -> str:
+    """提取或转换字幕为标准 WebVTT 文本；内嵌字幕支持 start/duration 局部极速提取。"""
     if track.source == "external" and track.path is not None:
         sub_path = Path(track.path)
         if not sub_path.is_file():
@@ -296,19 +303,16 @@ def extract_webvtt(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> 
     else:
         if ffmpeg is None or track.stream_index is None:
             raise FfmpegError("需要 ffmpeg 才能提取内嵌字幕")
-        argv = ffmpeg.argv(
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-i",
-            str(video.resolve()),
-            "-map",
-            f"0:s:{track.stream_index}",
-            "-f",
-            "webvtt",
-            "pipe:1",
-        )
+        args: list[str] = ["-hide_banner", "-loglevel", "error", "-nostdin"]
+        if start is not None:
+            args.extend(["-ss", f"{max(0.0, start):.3f}"])
+        if duration is not None:
+            args.extend(["-t", f"{max(1.0, duration):.3f}"])
+        args.extend(["-i", str(video.resolve()), "-map", f"0:s:{track.stream_index}"])
+        if start is not None:
+            args.append("-copyts")
+        args.extend(["-f", "webvtt", "pipe:1"])
+        argv = ffmpeg.argv(*args)
     try:
         done = subprocess.run(
             argv,
@@ -316,14 +320,18 @@ def extract_webvtt(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> 
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=120,
+            timeout=180,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise FfmpegError(f"提取字幕失败：{error}") from None
-    if done.returncode != 0 or not done.stdout.strip():
+    if done.returncode != 0:
         detail = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"退出码 {done.returncode}"
         raise FfmpegError(f"提取字幕失败：{detail}")
+    if not done.stdout.strip():
+        if start is not None:
+            return "WEBVTT\n\n"
+        raise FfmpegError("提取字幕失败：输出为空")
     return done.stdout
 
 
@@ -340,8 +348,15 @@ def _read_text_auto(path: Path) -> str:
     return text.replace("\r\n", "\n")
 
 
-def extract_ass(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> str:
-    """原样提取 ASS/SSA 字幕脚本，保留全部样式、定位与动画特效。"""
+def extract_ass(
+    video: Path,
+    track: SubtitleTrack,
+    ffmpeg: Ffmpeg | None,
+    *,
+    start: float | None = None,
+    duration: float | None = None,
+) -> str:
+    """原样提取 ASS/SSA 字幕脚本，保留全部样式、定位与动画特效；内嵌字幕支持局部极速提取。"""
     if track.codec not in ASS_SUBTITLE_CODECS:
         raise FfmpegError("这条字幕不是 ASS/SSA 格式")
     if track.source == "external" and track.path is not None:
@@ -351,21 +366,16 @@ def extract_ass(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> str
         return _read_text_auto(sub_path)
     if ffmpeg is None or track.stream_index is None:
         raise FfmpegError("需要 ffmpeg 才能提取内嵌 ASS 字幕")
-    argv = ffmpeg.argv(
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-i",
-        str(video.resolve()),
-        "-map",
-        f"0:s:{track.stream_index}",
-        "-c:s",
-        "copy",
-        "-f",
-        "ass",
-        "pipe:1",
-    )
+    args: list[str] = ["-hide_banner", "-loglevel", "error", "-nostdin"]
+    if start is not None:
+        args.extend(["-ss", f"{max(0.0, start):.3f}"])
+    if duration is not None:
+        args.extend(["-t", f"{max(1.0, duration):.3f}"])
+    args.extend(["-i", str(video.resolve()), "-map", f"0:s:{track.stream_index}", "-c:s", "copy"])
+    if start is not None:
+        args.append("-copyts")
+    args.extend(["-f", "ass", "pipe:1"])
+    argv = ffmpeg.argv(*args)
     try:
         done = subprocess.run(
             argv,
@@ -373,14 +383,18 @@ def extract_ass(video: Path, track: SubtitleTrack, ffmpeg: Ffmpeg | None) -> str
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=120,
+            timeout=180,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise FfmpegError(f"提取 ASS 字幕失败：{error}") from None
-    if done.returncode != 0 or not done.stdout.strip():
+    if done.returncode != 0:
         detail = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"退出码 {done.returncode}"
         raise FfmpegError(f"提取 ASS 字幕失败：{detail}")
+    if not done.stdout.strip():
+        if start is not None:
+            return "[Script Info]\nScriptType: v4.00+\n[Events]\n"
+        raise FfmpegError("提取 ASS 字幕失败：输出为空")
     return done.stdout
 
 

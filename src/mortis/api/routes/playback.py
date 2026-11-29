@@ -284,13 +284,17 @@ def send_subtitle(
     sub_id: str,
     playback: PlaybackDep,
     offset: float = Query(default=0.0, ge=0.0),
+    start: float | None = Query(default=None, ge=0.0),
 ) -> Response:
     found = _ready(playback, session_id)
-    vtt = playback.get_subtitle_vtt(found, sub_id, offset=offset)
+    vtt, complete = playback.get_subtitle_vtt(found, sub_id, offset=offset, start=start)
     return Response(
         content=vtt,
         media_type="text/vtt; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+        headers={
+            "Cache-Control": "no-store",
+            "X-Subtitle-Complete": "1" if complete else "0",
+        },
     )
 
 
@@ -299,13 +303,17 @@ def send_subtitle_ass(
     session_id: str,
     sub_id: str,
     playback: PlaybackDep,
+    start: float | None = Query(default=None, ge=0.0),
 ) -> Response:
     found = _ready(playback, session_id)
-    ass = playback.get_subtitle_ass(found, sub_id)
+    ass, complete = playback.get_subtitle_ass(found, sub_id, start=start)
     return Response(
         content=ass,
         media_type="text/x-ssa; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+        headers={
+            "Cache-Control": "no-store",
+            "X-Subtitle-Complete": "1" if complete else "0",
+        },
     )
 
 

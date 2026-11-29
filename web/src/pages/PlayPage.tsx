@@ -207,6 +207,7 @@ export function PlayPage() {
   const cinemaRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const jassubRef = useRef<JASSUB | null>(null);
+  const assCompleteRef = useRef<boolean>(false);
   const streamOffsetRef = useRef<number>(0);
   const scrubberRef = useRef<HTMLDivElement>(null);
 
@@ -232,6 +233,7 @@ export function PlayPage() {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("eps");
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
   const [kbdOpen, setKbdOpen] = useState(false);
+  const [dockHidden, setDockHidden] = useState(false);
 
   // 进度条拖拽与悬停预览
   const [draggingScrub, setDraggingScrub] = useState(false);
@@ -309,13 +311,13 @@ export function PlayPage() {
           if (created.duration !== null && created.duration > 0) {
             setDuration(created.duration);
           }
-          const preferredSub =
-            created.subtitles.find((s) =>
-              /简|chs|sc|zh|chi|zho/i.test(`${s.label} ${s.language}`),
-            ) ??
-            created.subtitles.find((s) => s.default) ??
-            created.subtitles[0] ??
+          const externalSubs = created.subtitles.filter((s) => s.source === "external");
+          const pickSub = (list: typeof created.subtitles) =>
+            list.find((s) => /简|chs|sc|zh|chi|zho/i.test(`${s.label} ${s.language}`)) ??
+            list.find((s) => s.default) ??
+            list[0] ??
             null;
+          const preferredSub = pickSub(externalSubs) ?? pickSub(created.subtitles);
           setActiveSubId(preferredSub ? preferredSub.id : null);
           setStage({ kind: "ready", session: created });
           return;
@@ -480,6 +482,9 @@ export function PlayPage() {
     stage.kind === "preparing" ||
     stage.kind === "choose";
 
+  const canAutoHideDock =
+    playing && !drawerOpen && !speedMenuOpen && !subMenuOpen && !kbdOpen && !isOverlayState && !draggingScrub;
+
   // 鼠标静止自动隐藏播控。
   const scheduleHide = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -487,12 +492,43 @@ export function PlayPage() {
       hideTimerRef.current = null;
     }
     setControlsHidden(false);
-    if (playing && !drawerOpen && !speedMenuOpen && !kbdOpen && !isOverlayState) {
+    if (playing && !drawerOpen && !speedMenuOpen && !subMenuOpen && !kbdOpen && !isOverlayState) {
       hideTimerRef.current = window.setTimeout(() => {
         setControlsHidden(true);
       }, HIDE_DELAY_MS);
     }
-  }, [playing, drawerOpen, speedMenuOpen, kbdOpen, isOverlayState]);
+  }, [playing, drawerOpen, speedMenuOpen, subMenuOpen, kbdOpen, isOverlayState]);
+
+  // 暂停或打开任何菜单/抽屉/拖动进度条时强制显示底部播控岛。
+  useEffect(() => {
+    if (!canAutoHideDock) {
+      setDockHidden(false);
+    }
+  }, [canAutoHideDock]);
+
+  // 鼠标挪到画面上方位置时立刻隐藏底部进度条，不等待 3 秒超时；移回底部 26% 热区时立即显示。
+  const handleStagePointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      scheduleHide();
+      if (!canAutoHideDock) {
+        setDockHidden(false);
+        return;
+      }
+      const rect = cinemaRef.current?.getBoundingClientRect();
+      if (!rect || rect.height <= 0) {
+        return;
+      }
+      const relY = (event.clientY - rect.top) / rect.height;
+      setDockHidden(relY < 0.74);
+    },
+    [scheduleHide, canAutoHideDock],
+  );
+
+  const handleStagePointerLeave = useCallback(() => {
+    if (canAutoHideDock) {
+      setDockHidden(true);
+    }
+  }, [canAutoHideDock]);
 
   useEffect(() => {
     scheduleHide();
@@ -849,15 +885,40 @@ export function PlayPage() {
       ? `/api/playback/sessions/${readySession.session_id}/subtitles/${activeSub.id}.ass`
       : null;
 
-  // 同步最新的起跳偏移给正在运行的 jassub 实例，拖动进度条时无需重建 worker。
+  // 同步最新的起跳偏移给正在运行的 jassub 实例；如果内嵌 ASS 尚未完整提取完，按新起跳点秒拉窗口热替换。
   useEffect(() => {
     streamOffsetRef.current = streamOffset;
-    if (jassubRef.current !== null) {
-      jassubRef.current.timeOffset = streamOffset;
+    const instance = jassubRef.current;
+    if (instance === null) {
+      return;
     }
-  }, [streamOffset]);
+    instance.timeOffset = streamOffset;
+    if (activeAssUrl !== null && !assCompleteRef.current) {
+      let cancelled = false;
+      void fetch(`${activeAssUrl}?start=${Math.floor(streamOffset)}`)
+        .then(async (res) => {
+          if (!res.ok) return null;
+          const complete = res.headers.get("X-Subtitle-Complete") === "1";
+          const text = await res.text();
+          return { text, complete };
+        })
+        .then(async (data) => {
+          if (cancelled || data === null || jassubRef.current !== instance) return;
+          assCompleteRef.current = data.complete;
+          await instance.ready;
+          if (!cancelled && jassubRef.current === instance) {
+            await instance.renderer.setTrack(data.text);
+          }
+        })
+        .catch(() => undefined);
+      return () => {
+        cancelled = true;
+      };
+    }
+    return undefined;
+  }, [streamOffset, activeAssUrl]);
 
-  // 仅在选中 ASS/SSA 字幕时按需懒加载 jassub (libass WASM)，原样渲染字体、颜色、定位与动画特效。
+  // 仅在选中 ASS/SSA 字幕时按需懒加载 jassub (libass WASM)，内嵌字幕走“极速首窗 + 后台全量热替换”。
   const fallbackFontFamily = readySession?.fallback_font_family ?? null;
   useEffect(() => {
     const video = videoRef.current;
@@ -866,14 +927,51 @@ export function PlayPage() {
     }
     let cancelled = false;
     let instance: JASSUB | null = null;
-    void import("jassub")
-      .then(({ default: JassubCtor }) => {
+    let pollTimer: number | null = null;
+    assCompleteRef.current = false;
+
+    const loadAssWindow = async (startSec: number) => {
+      const res = await fetch(`${activeAssUrl}?start=${Math.floor(Math.max(0, startSec))}`);
+      if (!res.ok) {
+        throw new Error(`ASS 字幕拉取失败 (${res.status})`);
+      }
+      const complete = res.headers.get("X-Subtitle-Complete") === "1";
+      const text = await res.text();
+      return { text, complete };
+    };
+
+    const scheduleFullCheck = () => {
+      if (cancelled || assCompleteRef.current) return;
+      pollTimer = window.setTimeout(() => {
+        if (cancelled || assCompleteRef.current || instance === null) return;
+        const pos = streamOffsetRef.current + (videoRef.current?.currentTime ?? 0);
+        void loadAssWindow(pos)
+          .then(async ({ text, complete }) => {
+            if (cancelled || instance === null) return;
+            assCompleteRef.current = complete;
+            await instance.ready;
+            if (!cancelled && jassubRef.current === instance) {
+              await instance.renderer.setTrack(text);
+            }
+            if (!complete) {
+              scheduleFullCheck();
+            }
+          })
+          .catch(() => {
+            if (!cancelled) scheduleFullCheck();
+          });
+      }, 6000);
+    };
+
+    void Promise.all([import("jassub"), loadAssWindow(streamOffsetRef.current)])
+      .then(([{ default: JassubCtor }, { text, complete }]) => {
         if (cancelled) {
           return;
         }
+        assCompleteRef.current = complete;
         instance = new JassubCtor({
           video,
-          subUrl: activeAssUrl,
+          subContent: text,
           timeOffset: streamOffsetRef.current,
           ...(fallbackFontFamily
             ? {
@@ -884,12 +982,19 @@ export function PlayPage() {
           queryFonts: "local",
         });
         jassubRef.current = instance;
+        if (!complete) {
+          scheduleFullCheck();
+        }
       })
       .catch((error) => {
         console.error("初始化 ASS 字幕渲染器失败:", error);
       });
+
     return () => {
       cancelled = true;
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+      }
       if (instance !== null) {
         if (jassubRef.current === instance) {
           jassubRef.current = null;
@@ -899,30 +1004,47 @@ export function PlayPage() {
     };
   }, [activeAssUrl, fallbackFontFamily]);
 
-  // 拉取 WebVTT 并解析成时间轴字幕（供 SRT/VTT/mov_text 等纯文本字幕使用）。
+  // 拉取 WebVTT 并解析成时间轴字幕（供 SRT/VTT/mov_text 使用；内嵌字幕同样支持首窗秒出 + 后台全量替换）。
   useEffect(() => {
     if (activeVttUrl === null) {
       setSubCues([]);
       return;
     }
     let cancelled = false;
+    let pollTimer: number | null = null;
     setSubCues([]);
-    void fetch(activeVttUrl)
-      .then((res) => (res.ok ? res.text() : ""))
-      .then((text) => {
-        if (!cancelled) {
-          setSubCues(text ? parseWebVtt(text) : []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSubCues([]);
-        }
-      });
+
+    const loadVtt = () => {
+      const pos = streamOffsetRef.current + (videoRef.current?.currentTime ?? 0);
+      void fetch(`${activeVttUrl}?start=${Math.floor(Math.max(0, pos))}`)
+        .then(async (res) => {
+          if (!res.ok) return null;
+          const complete = res.headers.get("X-Subtitle-Complete") === "1";
+          const text = await res.text();
+          return { text, complete };
+        })
+        .then((data) => {
+          if (cancelled || data === null) return;
+          setSubCues(data.text ? parseWebVtt(data.text) : []);
+          if (!data.complete) {
+            pollTimer = window.setTimeout(loadVtt, 6000);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setSubCues([]);
+          }
+        });
+    };
+    loadVtt();
+
     return () => {
       cancelled = true;
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+      }
     };
-  }, [activeVttUrl]);
+  }, [activeVttUrl, streamOffset]);
 
   const activeCueTexts = useMemo(() => {
     if (subCues.length === 0 || isOverlayState) {
@@ -939,11 +1061,13 @@ export function PlayPage() {
         styles.cinema,
         drawerOpen ? styles.drawerOpen : "",
         controlsHidden ? styles.controlsHidden : "",
+        dockHidden ? styles.dockHidden : "",
         isOverlayState ? styles.isOverlayState : "",
       ]
         .filter(Boolean)
         .join(" ")}
-      onPointerMove={scheduleHide}
+      onPointerMove={handleStagePointerMove}
+      onPointerLeave={handleStagePointerLeave}
     >
       {/* 视频舞台 */}
       <div

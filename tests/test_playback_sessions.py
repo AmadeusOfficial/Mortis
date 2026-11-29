@@ -165,7 +165,8 @@ def test_external_vtt_subtitle_discovery_and_offset_shift(
     )
     assert len(session.subtitles) == 1
     assert session.subtitles[0].label == "中文"
-    shifted = sessions.get_subtitle_vtt(session, session.subtitles[0].id, offset=10.0)
+    shifted, complete = sessions.get_subtitle_vtt(session, session.subtitles[0].id, offset=10.0)
+    assert complete is True
     assert "第一句" not in shifted
     assert "00:00:05.000 --> 00:00:08.500" in shifted
     assert "第二句" in shifted
