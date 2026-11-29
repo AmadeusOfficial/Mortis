@@ -57,6 +57,9 @@ class Session:
     error: str | None = None
     folder: Path | None = None
     touched_at: float = field(default_factory=time.monotonic)
+    remuxing: bool = False
+    stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    thread: threading.Thread | None = field(default=None, repr=False)
 
     def touch(self) -> None:
         self.touched_at = time.monotonic()
@@ -109,6 +112,7 @@ class PlaybackSessions:
             else:
                 session.state = PREPARING_STATE
                 session.progress = 0.0
+                session.remuxing = True
         with self._lock:
             stale_folders = self._sweep_locked()
             if len(self._sessions) >= MAX_SESSIONS:
@@ -120,12 +124,14 @@ class PlaybackSessions:
         for stale_folder in stale_folders:
             shutil.rmtree(stale_folder, ignore_errors=True)
         if tool is not None:
-            threading.Thread(
+            worker = threading.Thread(
                 target=self._prepare,
                 args=(session, tool),
                 name=f"playback-{session.id[:6]}",
                 daemon=True,
-            ).start()
+            )
+            session.thread = worker
+            worker.start()
         return session
 
     def get(self, session_id: str) -> Session | None:
@@ -141,14 +147,22 @@ class PlaybackSessions:
     def close(self, session_id: str) -> None:
         with self._lock:
             session = self._sessions.pop(session_id, None)
-        if session is not None and session.folder is not None:
-            shutil.rmtree(session.folder, ignore_errors=True)
+        if session is not None:
+            session.stop_event.set()
+            if session.thread is not None and session.thread is not threading.current_thread():
+                session.thread.join(timeout=3)
+            if session.folder is not None:
+                shutil.rmtree(session.folder, ignore_errors=True)
 
     def close_all(self) -> None:
         with self._lock:
             sessions = list(self._sessions.values())
             self._sessions.clear()
         for session in sessions:
+            session.stop_event.set()
+        for session in sessions:
+            if session.thread is not None and session.thread is not threading.current_thread():
+                session.thread.join(timeout=3)
             if session.folder is not None:
                 shutil.rmtree(session.folder, ignore_errors=True)
 
@@ -163,7 +177,9 @@ class PlaybackSessions:
         stale = [
             key
             for key, session in self._sessions.items()
-            if session.state != PREPARING_STATE and now - session.touched_at > IDLE_SECONDS
+            if session.state != PREPARING_STATE
+            and not session.remuxing
+            and now - session.touched_at > IDLE_SECONDS
         ]
         folders: list[Path] = []
         for key in stale:
@@ -173,7 +189,7 @@ class PlaybackSessions:
         return folders
 
     def _prepare(self, session: Session, tool: Ffmpeg) -> None:
-        """后台跑一次换容器。失败时把原因写进会话，播放页显示出来。"""
+        """后台跑一次换容器。首个分片就绪立刻 ready 边切边播；失败时写进会话。"""
         folder: Path | None = None
         try:
             source = Path(session.path)
@@ -187,18 +203,32 @@ class PlaybackSessions:
                     f"音轨编码是 {info.audio}，浏览器解不了。请用本机播放器打开这个文件"
                 )
             with self._lock:
-                if self._sessions.get(session.id) is not session:
+                if self._sessions.get(session.id) is not session or session.stop_event.is_set():
+                    session.remuxing = False
                     return
             folder = self.root / session.id
+
+            def _mark_ready() -> None:
+                with self._lock:
+                    if self._sessions.get(session.id) is session and not session.stop_event.is_set():
+                        session.folder = folder
+                        session.state = READY_STATE
+                        session.touch()
+
             remux(
                 source,
                 folder,
                 tool,
                 info.duration,
                 lambda value: setattr(session, "progress", value),
+                on_ready=_mark_ready,
+                stop_event=session.stop_event,
             )
             with self._lock:
-                still_open = self._sessions.get(session.id) is session
+                session.remuxing = False
+                still_open = (
+                    self._sessions.get(session.id) is session and not session.stop_event.is_set()
+                )
                 if still_open:
                     session.folder = folder
                     session.progress = 1.0
@@ -212,6 +242,7 @@ class PlaybackSessions:
             if folder is not None:
                 shutil.rmtree(folder, ignore_errors=True)
             with self._lock:
+                session.remuxing = False
                 session.error = error.message
                 session.state = FAILED_STATE
                 session.touch()
@@ -220,6 +251,7 @@ class PlaybackSessions:
             if folder is not None:
                 shutil.rmtree(folder, ignore_errors=True)
             with self._lock:
+                session.remuxing = False
                 session.error = f"{type(error).__name__}: {error}"
                 session.state = FAILED_STATE
                 session.touch()

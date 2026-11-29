@@ -54,7 +54,7 @@ def test_remux_session_reports_ready_and_writes_segments(
     for _ in range(100):
         current = sessions.get(session.id)
         assert current is not None
-        if current.state != "preparing":
+        if current.state != "preparing" and not current.remuxing:
             break
         time.sleep(0.05)
     final = sessions.get(session.id)
@@ -157,7 +157,7 @@ def test_init_clears_leftover_cache_and_sweep_removes_idle_sessions(
     )
     for _ in range(100):
         current = sessions.get(session.id)
-        if current is not None and current.state != "preparing":
+        if current is not None and current.state != "preparing" and not current.remuxing:
             break
         time.sleep(0.05)
     folder = session.folder

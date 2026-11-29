@@ -348,7 +348,7 @@ export function PlayPage() {
       };
     }
     if (Hls.isSupported()) {
-      const hls = new Hls();
+      const hls = new Hls({ startPosition: 0 });
       hls.loadSource(readySession.url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {

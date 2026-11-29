@@ -134,8 +134,13 @@ def remux(
     ffmpeg: Ffmpeg,
     duration: float,
     on_progress: Callable[[float], None],
+    on_ready: Callable[[], None] | None = None,
+    stop_event: threading.Event | None = None,
 ) -> None:
-    """把容器换成 fMP4 分片，写进 out_dir。码流原样复制，不重新编码。"""
+    """把容器换成 fMP4 分片，写进 out_dir。码流原样复制，不重新编码。
+
+    使用 HLS event 模式边切边播：首个分片落盘后立刻触发 on_ready，后续分片在后台继续写出。
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     argv = ffmpeg.argv(
         "-hide_banner",
@@ -144,7 +149,7 @@ def remux(
         "-nostdin",
         "-y",
         "-i",
-        str(path),
+        str(path.resolve()),
         "-map",
         "0:v:0",
         "-map",
@@ -158,11 +163,11 @@ def remux(
         "-hls_time",
         str(SEGMENT_SECONDS),
         "-hls_playlist_type",
-        "vod",
+        "event",
         "-hls_segment_type",
         "fmp4",
         "-hls_flags",
-        "independent_segments",
+        "independent_segments+temp_file",
         "-hls_fmp4_init_filename",
         "init.mp4",
         "-hls_segment_filename",
@@ -176,6 +181,7 @@ def remux(
     try:
         process = subprocess.Popen(
             argv,
+            cwd=str(out_dir),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -187,6 +193,7 @@ def remux(
         raise FfmpegError(f"调不起 ffmpeg：{error}") from None
 
     stderr_chunks: list[str] = []
+    done_event = threading.Event()
 
     def _drain_stderr() -> None:
         assert process.stderr is not None
@@ -195,11 +202,39 @@ def remux(
         except ValueError:
             pass
 
+    def _watch_stop() -> None:
+        assert stop_event is not None
+        while not done_event.is_set():
+            if stop_event.wait(timeout=0.1):
+                if process.poll() is None:
+                    process.terminate()
+                return
+
     stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
     stderr_thread.start()
+    stop_thread: threading.Thread | None = None
+    if stop_event is not None:
+        stop_thread = threading.Thread(target=_watch_stop, daemon=True)
+        stop_thread.start()
+
+    ready_fired = False
+    playlist = out_dir / "index.m3u8"
+    init_file = out_dir / "init.mp4"
+    first_seg = out_dir / "seg0.m4s"
+
+    def _maybe_ready() -> None:
+        nonlocal ready_fired
+        if ready_fired or on_ready is None:
+            return
+        if playlist.is_file() and init_file.is_file() and first_seg.is_file():
+            ready_fired = True
+            on_ready()
+
     try:
         assert process.stdout is not None
         for line in process.stdout:
+            if stop_event is not None and stop_event.is_set():
+                break
             key, _, value = line.strip().partition("=")
             if key == "out_time_us" and duration > 0:
                 try:
@@ -207,8 +242,12 @@ def remux(
                 except ValueError:
                     continue
                 on_progress(max(0.0, min(0.99, progress)))
+                _maybe_ready()
+            elif key == "progress":
+                _maybe_ready()
         code = process.wait()
     finally:
+        done_event.set()
         if process.poll() is None:
             process.terminate()
             try:
@@ -221,10 +260,14 @@ def remux(
         stderr_thread.join(timeout=5)
         if process.stderr is not None:
             process.stderr.close()
+        if stop_thread is not None:
+            stop_thread.join(timeout=2)
 
+    if stop_event is not None and stop_event.is_set():
+        return
     stderr = "".join(stderr_chunks)
-    playlist = out_dir / "index.m3u8"
-    if code != 0 or not playlist.is_file() or not (out_dir / "init.mp4").is_file():
+    if code != 0 or not playlist.is_file() or not init_file.is_file():
         detail = stderr.strip().splitlines()[-1] if stderr.strip() else f"退出码 {code}"
         raise FfmpegError(f"换容器失败：{detail}")
     on_progress(1.0)
+    _maybe_ready()
