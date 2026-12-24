@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from mortis.agent.client import make_chat_client
 from mortis.agent.loop import ApprovalStore
 from mortis.api.routes import agent as agent_routes
+from mortis.api.routes import companies as company_routes
 from mortis.api.routes import data_types as data_type_routes
 from mortis.api.routes import empty_folders as empty_folder_routes
 from mortis.api.routes import files as file_routes
@@ -183,6 +184,7 @@ def create_app(
     app.include_router(schedule_routes.router)
     app.include_router(task_routes.router)
     app.include_router(item_routes.router)
+    app.include_router(company_routes.router)
     app.include_router(output_routes.router)
     app.include_router(play_routes.router)
     app.include_router(playback_routes.router)

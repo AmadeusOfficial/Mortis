@@ -1,6 +1,7 @@
 import { Text } from "@mantine/core";
 import { Navigate, createBrowserRouter } from "react-router";
 import { Layout } from "./Layout";
+import { CompanyDetailPage } from "./pages/CompanyDetailPage";
 import { ItemDetailPage } from "./pages/ItemDetailPage";
 import { LibrariesPage } from "./pages/LibrariesPage";
 import { LibraryWallPage } from "./pages/LibraryWallPage";
@@ -19,6 +20,7 @@ export const router = createBrowserRouter([
       { path: "libraries", element: <LibrariesPage /> },
       { path: "libraries/:libraryId", element: <LibraryWallPage /> },
       { path: "items/:itemId", element: <ItemDetailPage /> },
+      { path: "companies/:companyId", element: <CompanyDetailPage /> },
       { path: "unmatched", element: <UnmatchedPage /> },
       { path: "tasks", element: <TasksPage /> },
       { path: "settings", element: <SettingsPage /> },

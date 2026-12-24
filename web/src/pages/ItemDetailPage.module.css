@@ -512,3 +512,103 @@
   font-size: 12px;
   color: var(--mo-muted);
 }
+
+/* 会社标签（作品详情头部的可点击会社名） */
+.companyPill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--mo-source-bd);
+  background: var(--mo-source-soft);
+  color: var(--mo-source);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.companyPill:hover {
+  color: #bae6fd;
+  border-color: var(--mo-source);
+}
+
+.sectionHead a.more {
+  text-decoration: none;
+}
+
+/* 会社：图标实体行（每行都可点，无底框） */
+.entityList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -10px;
+}
+.entityRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 120ms ease;
+}
+.entityRow:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+.entityIcon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--mo-muted);
+  background: var(--mo-surface-2);
+  box-shadow: inset 0 0 0 1px var(--mo-line-2);
+  transition: color 120ms ease, box-shadow 120ms ease;
+}
+.entityIcon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.entityRow:hover .entityIcon {
+  color: var(--mo-accent-hi);
+  box-shadow: inset 0 0 0 1px var(--mo-accent-bd);
+}
+.entityText {
+  min-width: 0;
+}
+.entityTitle {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--mo-text);
+  transition: color 120ms ease;
+}
+.entityTitleSoft {
+  font-weight: 500;
+}
+.entityRow:hover .entityTitle {
+  color: var(--mo-accent-hi);
+}
+.entitySub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mo-dim);
+  word-break: break-word;
+}
+.entityMeta {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  color: var(--mo-muted);
+  white-space: nowrap;
+}

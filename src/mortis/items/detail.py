@@ -339,7 +339,7 @@ def _show_of(session: Session, item: Item) -> tuple[Item | None, str | None]:
     return None, None
 
 
-def item_detail(session: Session, item: Item) -> dict[str, Any]:
+def item_detail(session: Session, item: Item, data_dir: Path | None = None) -> dict[str, Any]:
     fields = level_fields(session, item.data_type_id, item.kind)
     sources = json.loads(item.field_sources)
     locked = set(json.loads(item.locked_fields))
@@ -438,6 +438,11 @@ def item_detail(session: Session, item: Item) -> dict[str, Any]:
         else []
     )
     collage = covers_for(session, [item]).get(item.id, {})
+    companies: list[dict[str, Any]] = []
+    if data_dir is not None and item.kind == "work":
+        from mortis.items.companies import refs_for_item
+
+        companies = refs_for_item(session, item.id, data_dir)
     return {
         "id": item.id,
         "library_id": item.library_id,
@@ -493,4 +498,5 @@ def item_detail(session: Session, item: Item) -> dict[str, Any]:
         "scraped_at": scraped_at,
         "is_manual": bool(manual_ids(session, [show or item])),
         "sections": [{"name": name, "fields": rows} for name, rows in sections.items()],
+        "companies": companies,
     }

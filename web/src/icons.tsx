@@ -70,6 +70,22 @@ export const IconGame = makeIcon(
   </>
 );
 
+export const IconCompany = makeIcon(
+  <>
+    <path d="M4 21V7l8-4 8 4v14" />
+    <path d="M9 21v-4h6v4" />
+    <path d="M8 10h1M15 10h1M8 13.5h1M15 13.5h1" />
+  </>
+);
+
+export const IconGlobe = makeIcon(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18" />
+    <path d="M12 3c2.6 2.6 4 5.7 4 9s-1.4 6.4-4 9c-2.6-2.6-4-5.7-4-9s1.4-6.4 4-9z" />
+  </>
+);
+
 export const IconUnmatched = makeIcon(
   <>
     <circle cx="12" cy="12" r="9" />

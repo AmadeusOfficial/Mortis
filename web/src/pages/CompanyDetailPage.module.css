@@ -1,0 +1,148 @@
+.pageRoot {
+  position: relative;
+  max-width: 1480px;
+  isolation: isolate;
+}
+
+.center {
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  color: var(--mo-muted);
+}
+
+.crumb {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--mo-dim);
+  text-decoration: none;
+  margin-bottom: 14px;
+}
+.crumb:hover {
+  color: var(--mo-text);
+}
+
+.hero {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 30px;
+  align-items: flex-end;
+  padding: 20px 0 24px;
+}
+
+.collage {
+  width: 200px;
+  flex: none;
+  aspect-ratio: 2 / 3;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 2px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--mo-surface-2);
+  box-shadow: var(--mo-shadow), 0 0 0 1px var(--mo-line-2);
+}
+.collage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.collageBlank {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  display: grid;
+  place-items: center;
+  color: var(--mo-muted);
+}
+
+.heroText {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: 36px;
+  line-height: 1.15;
+  font-weight: 700;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.35);
+}
+
+.subtitle {
+  color: var(--mo-dim);
+  margin-top: 4px;
+  font-size: 15px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.section {
+  position: relative;
+  z-index: 1;
+  margin-top: 28px;
+}
+
+.worksHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.worksHead h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.worksHead small {
+  color: var(--mo-muted);
+  font-size: 12px;
+}
+
+.empty {
+  color: var(--mo-muted);
+  font-size: 13px;
+}
+
+.foot {
+  margin-top: 22px;
+  font-size: 12px;
+  color: var(--mo-muted);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 75em) {
+  .hero {
+    gap: 18px;
+    padding: 16px 0 18px;
+  }
+  .collage {
+    width: 130px;
+  }
+  .title {
+    font-size: 26px;
+  }
+}

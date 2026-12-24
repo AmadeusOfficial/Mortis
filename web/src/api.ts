@@ -610,6 +610,31 @@ export interface SeasonInfo {
   episodes: EpisodeInfo[];
 }
 
+export interface CompanyRef {
+  id: string;
+  name: string;
+  aliases: string[];
+  website: string | null;
+  logo_url: string | null;
+  work_count: number;
+  year_start: number | null;
+  year_end: number | null;
+}
+
+export interface CompanyDetail extends CompanyRef {
+  library_id: number | null;
+  data_type_id: string | null;
+  backdrop_url: string | null;
+  works: WallItem[];
+}
+
+export interface CompanyUpdate {
+  name: string;
+  aliases: string[];
+  website: string | null;
+  logo_url: string | null;
+}
+
 export interface ItemDetail {
   id: number;
   library_id: number;
@@ -647,6 +672,8 @@ export interface ItemDetail {
   // 季和集跟着所属的剧。
   is_manual: boolean;
   sections: { name: string; fields: FieldOut[] }[];
+  // Galgame 作品对应的会社（开发/品牌）聚合结果，其他类型为空。
+  companies?: CompanyRef[];
   // 作品的第一个视频或游戏目录，和从它解析出的标题、年份；没有文件时为 null。
   guess?: FileGuess | null;
 }
@@ -1008,6 +1035,10 @@ export const fetchShelves = (libraryId: number, tagIds: number[], sort: WallSort
   return request<Shelf[]>("GET", `/api/libraries/${libraryId}/shelves?${params}`);
 };
 export const fetchItem = (id: number) => request<ItemDetail>("GET", `/api/items/${id}`);
+export const fetchCompany = (id: string) =>
+  request<CompanyDetail>("GET", `/api/companies/${encodeURIComponent(id)}`);
+export const updateCompany = (id: string, body: CompanyUpdate) =>
+  request<CompanyDetail>("PUT", `/api/companies/${encodeURIComponent(id)}`, body);
 export const updateItemFields = (id: number, values: Record<string, unknown>) =>
   request<ItemDetail>("PATCH", `/api/items/${id}/fields`, { values });
 export const updateItemLocks = (id: number, locked: string[]) =>

@@ -69,11 +69,13 @@ import { isPluginType, isSeriesType, useDataTypes } from "../dataTypes";
 import { formatSize, formatTime } from "../format";
 import {
   IconBack,
+  IconCompany,
   IconEdit,
   IconExternal,
   IconFile,
   IconFolder,
   IconGame,
+  IconGlobe,
   IconExclude,
   IconImage,
   IconInfo,
@@ -139,6 +141,32 @@ const MAIN_CAST_KEYS = ["actors", "cast"];
 const CAST_SHOWN = 12;
 
 const TAGS_SHOWN = 8;
+
+function websiteHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function companySpan(company: {
+  work_count: number;
+  year_start: number | null;
+  year_end: number | null;
+}): string {
+  const parts = [`${company.work_count} 部作品`];
+  if (company.year_start !== null && company.year_end !== null) {
+    parts.push(
+      company.year_start === company.year_end
+        ? String(company.year_start)
+        : `${company.year_start}–${company.year_end}`,
+    );
+  } else if (company.year_start !== null) {
+    parts.push(String(company.year_start));
+  }
+  return parts.join(" · ");
+}
 
 function TagsValue({ tags }: { tags: string[] }) {
   const [all, setAll] = useState(false);
@@ -520,6 +548,29 @@ export function ItemDetailPage() {
         {detail.data_type_id === "galgame" ? "合集" : "系列"} <b>{detail.collection.title}</b>
       </Link>,
     );
+  }
+  const companies = detail.companies ?? [];
+  for (const company of companies) {
+    metaPills.push(
+      <Link
+        key={`company-${company.id}`}
+        to={`/companies/${company.id}`}
+        className={classes.companyPill}
+        title={`查看会社：${company.name}`}
+      >
+        {company.name}
+      </Link>,
+    );
+  }
+  const companyWebsites: { url: string; company: string }[] = [];
+  for (const company of companies) {
+    if (
+      company.website !== null &&
+      company.website !== "" &&
+      !companyWebsites.some((entry) => entry.url === company.website)
+    ) {
+      companyWebsites.push({ url: company.website, company: company.name });
+    }
   }
 
   const backdropUrl =
@@ -1096,6 +1147,66 @@ export function ItemDetailPage() {
               .filter((field) => firstImage(field) !== null)
               .slice(0, 4)
               .map(imageSlot)}
+          </div>
+        </div>
+      )}
+      {companies.length > 0 && (
+        <div className={classes.section}>
+          {sectionHead(
+            "会社",
+            companies.length === 1 ? (
+              <Link to={`/companies/${companies[0].id}`} className={classes.more}>
+                会社详情
+              </Link>
+            ) : undefined,
+          )}
+          <div className={classes.entityList}>
+            {companies.map((company) => (
+              <Link
+                key={company.id}
+                to={`/companies/${company.id}`}
+                className={classes.entityRow}
+                title={`进入会社详情：${company.name}`}
+              >
+                <span className={classes.entityIcon} aria-hidden="true">
+                  {company.logo_url !== null && company.logo_url !== "" ? (
+                    <img src={company.logo_url} alt="" />
+                  ) : (
+                    <IconCompany size={18} />
+                  )}
+                </span>
+                <span className={classes.entityText}>
+                  <span className={classes.entityTitle}>{company.name}</span>
+                  {company.aliases.length > 0 && (
+                    <span className={classes.entitySub}>
+                      {company.aliases.join("、")}
+                    </span>
+                  )}
+                </span>
+                <span className={classes.entityMeta}>{companySpan(company)}</span>
+              </Link>
+            ))}
+            {companyWebsites.map((entry) => (
+              <a
+                key={`site-${entry.url}`}
+                className={classes.entityRow}
+                href={entry.url}
+                target="_blank"
+                rel="noreferrer"
+                title="打开官网"
+              >
+                <span className={classes.entityIcon} aria-hidden="true">
+                  <IconGlobe size={18} />
+                </span>
+                <span className={classes.entityText}>
+                  <span className={`${classes.entityTitle} ${classes.entityTitleSoft}`}>
+                    {websiteHost(entry.url)}
+                  </span>
+                  <span className={classes.entitySub}>官方网站</span>
+                </span>
+                <span className={classes.entityMeta}>外部链接</span>
+              </a>
+            ))}
           </div>
         </div>
       )}

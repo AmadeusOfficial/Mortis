@@ -98,6 +98,17 @@ class CollectionRef(BaseModel):
     logo_url: str | None = None
 
 
+class CompanyRef(BaseModel):
+    id: str
+    name: str
+    aliases: list[str] = []
+    website: str | None = None
+    logo_url: str | None = None
+    work_count: int = 0
+    year_start: int | None = None
+    year_end: int | None = None
+
+
 class FileOut(BaseModel):
     id: int
     path: str
@@ -172,6 +183,7 @@ class ItemDetail(BaseModel):
     is_manual: bool
     """季和集跟着所属的剧。"""
     sections: list[SectionOut]
+    companies: list[CompanyRef] = []
     guess: FileGuess | None = None
     """第一个视频或游戏目录的文件名、上级目录名，和从文件名解析出的标题、年份。"""
 
@@ -342,8 +354,11 @@ def file_guess(session: Session, item: Item) -> FileGuess | None:
     )
 
 
-def detail_of(session: Session, item: Item) -> dict[str, Any]:
-    return {**item_detail(session, item), "guess": file_guess(session, item)}
+def detail_of(session: Session, item: Item, data_dir: Path | None = None) -> dict[str, Any]:
+    return {
+        **item_detail(session, item, data_dir),
+        "guess": file_guess(session, item) if item.kind == "work" else None,
+    }
 
 
 def enqueue_scrape(session: Session, runner: TaskRunner, item_id: int, *, force: bool) -> int:
@@ -664,8 +679,8 @@ def wall_items(
 
 
 @router.get("/items/{item_id}", response_model=ItemDetail)
-def read_item(item_id: int, session: SessionDep) -> dict[str, Any]:
-    return detail_of(session, get_item(session, item_id))
+def read_item(item_id: int, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    return detail_of(session, get_item(session, item_id), services.data_dir)
 
 
 @router.get("/items/{item_id}/delete-preview", response_model=DeletePreview)
