@@ -9,9 +9,9 @@ from pydantic import BaseModel
 
 from mortis.config.models import AppConfig
 from mortis.plugin_api import PlayerError, PlayerPlugin, StreamPlan
-from mortis.plugins import launch as launch_module
-from mortis.plugins.host import plugin_settings
-from mortis.plugins.launch import SystemLauncher
+from mortis.extensions import launch as launch_module
+from mortis.extensions.host import plugin_settings
+from mortis.extensions.launch import SystemLauncher
 from mortis.plugins.loader import import_plugin, read_manifest
 from mortis.plugins.player import PluginPlayerHost
 from mortis.plugins.registry import PluginRegistry

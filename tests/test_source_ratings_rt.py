@@ -265,7 +265,7 @@ def test_key_not_in_snapshot_or_log() -> None:
 
 
 def test_key_param_is_masked_by_host_log() -> None:
-    from mortis.plugins.host import mask_url
+    from mortis.extensions.host import mask_url
 
     assert KEY not in mask_url(f"https://api.mdblist.com/imdb/movie/{IMDB}?apikey={KEY}")
 

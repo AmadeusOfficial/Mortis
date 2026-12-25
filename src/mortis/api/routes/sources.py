@@ -11,7 +11,7 @@ from mortis.config.models import AppConfig, validation_problems
 from mortis.db.models import Task
 from mortis.errors import UserError
 from mortis.plugin_api import Hit, SourceError, SourcePlugin
-from mortis.plugins.host import open_host
+from mortis.extensions.host import open_host
 from mortis.services import Services
 from mortis.sources import imdb
 from mortis.sources.builtin import BY_ID, SOURCES, BuiltinSource, source_status

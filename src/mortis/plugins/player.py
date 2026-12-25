@@ -9,8 +9,8 @@ from mortis.config.models import AppConfig
 from mortis.config.store import ConfigStore
 from mortis.errors import UserError
 from mortis.plugin_api import PlayerError, PlayerPlugin
-from mortis.plugins.host import EXECUTABLES, plugin_settings
-from mortis.plugins.launch import Launcher
+from mortis.extensions.host import EXECUTABLES, plugin_settings
+from mortis.extensions.launch import Launcher
 from mortis.plugins.registry import PluginInfo, PluginRegistry
 
 logger = logging.getLogger("mortis.play")

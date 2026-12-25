@@ -19,7 +19,7 @@ from mortis.plugin_api import (
     SourceError,
     SourcePlugin,
 )
-from mortis.plugins.host import (
+from mortis.extensions.host import (
     EXECUTABLES,
     HasSecrets,
     PluginHost,

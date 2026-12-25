@@ -11,7 +11,7 @@ from sqlalchemy import select
 from mortis.api.app import create_app
 from mortis.db.models import DataType, SourceOrder, TypeField
 from mortis.plugin_api import SourceAuthError
-from mortis.plugins.host import PluginHost, mask_url
+from mortis.extensions.host import PluginHost, mask_url
 from mortis.plugins.registry import PluginRegistry
 from mortis.settings import Settings
 

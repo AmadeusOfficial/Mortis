@@ -9,7 +9,7 @@ import httpx2 as httpx
 from mortis.config.store import ConfigStore
 from mortis.files.trash import SystemTrash, Trash
 from mortis.net.http import build_client
-from mortis.plugins.launch import Launcher, SystemLauncher
+from mortis.extensions.launch import Launcher, SystemLauncher
 from mortis.plugins.registry import PluginRegistry
 
 

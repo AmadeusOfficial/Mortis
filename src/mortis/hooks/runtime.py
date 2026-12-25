@@ -33,7 +33,7 @@ from mortis.plugin_api.hooks import (
     TagResult,
     require_tag_permission,
 )
-from mortis.plugins.host import plugin_secrets, plugin_settings
+from mortis.extensions.host import plugin_secrets, plugin_settings
 from mortis.tasks.base import TaskCancelled, TaskContext, TaskError, TaskResult
 
 __all__ = ["HOOK_TASK", "HookHostImpl", "build_view", "handle_hook"]
