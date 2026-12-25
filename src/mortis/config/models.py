@@ -464,22 +464,61 @@ class TypesConfig(BaseModel):
         return value if isinstance(value, PluginTypeConfig) else PluginTypeConfig()
 
 
+class PluginSourceConfig(BaseModel):
+    """用户自己添加的插件源；官方源内置，官方收录的社区源从官方索引读取。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    url: str
+    name: str = ""
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        url = value.strip()
+        if not (url.startswith("http://") or url.startswith("https://")):
+            raise PydanticCustomError("url", "插件源地址要以 http:// 或 https:// 开头")
+        return url
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        return value.strip()
+
+
 class PluginsConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     disabled: list[str] = []
-    index_url: str = ""
-    """官方插件仓库 index.json 的地址，空表示未配置。"""
+    """停用的插件 id。"""
+    custom_sources: list[PluginSourceConfig] = []
+    """用户自己添加的插件源。"""
+    disabled_sources: list[str] = []
+    """停用的社区源或自定义源 URL；官方源不能停用。"""
 
-    @field_validator("index_url")
+    @field_validator("custom_sources")
     @classmethod
-    def _check_index_url(cls, value: str) -> str:
-        url = value.strip()
-        if url and not (url.startswith("http://") or url.startswith("https://")):
-            raise PydanticCustomError(
-                "index_url", "插件索引地址要以 http:// 或 https:// 开头"
-            )
-        return url
+    def _unique_sources(cls, value: list[PluginSourceConfig]) -> list[PluginSourceConfig]:
+        seen: set[str] = set()
+        for source in value:
+            if source.url in seen:
+                raise PydanticCustomError("custom_sources", "自定义插件源不能重复")
+            seen.add(source.url)
+        return value
+
+    @field_validator("disabled_sources")
+    @classmethod
+    def _check_disabled_sources(cls, value: list[str]) -> list[str]:
+        result: list[str] = []
+        for raw in value:
+            url = raw.strip()
+            if not (url.startswith("http://") or url.startswith("https://")):
+                raise PydanticCustomError(
+                    "disabled_sources", "停用的插件源地址要以 http:// 或 https:// 开头"
+                )
+            if url not in result:
+                result.append(url)
+        return result
 
 
 class PlaybackConfig(BaseModel):

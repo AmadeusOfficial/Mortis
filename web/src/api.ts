@@ -207,7 +207,11 @@ export interface AppConfig {
   types: TypesConfig;
   // 每个来源或插件自己的设置，按插件 id 分节。
   sources: Record<string, Record<string, unknown>>;
-  plugins: { disabled: string[]; index_url: string };
+  plugins: {
+    disabled: string[];
+    custom_sources: { url: string; name: string }[];
+    disabled_sources: string[];
+  };
   // 默认播放插件的 id；空字符串表示用第一个可用的。
   playback: { player: string; web_player: string; ffmpeg: string };
   ai: AiConfig;
@@ -316,12 +320,35 @@ export interface PluginStoreEntry {
   reason: string | null;
 }
 
-export interface PluginUpdates {
-  index_url: string;
-  fetched_at: number | null;
-  from_cache: boolean;
-  warning: string | null;
+export type PluginSourceKind = "official" | "curated" | "custom";
+
+export interface PluginSource {
+  id: string;
+  name: string;
+  url: string;
+  kind: PluginSourceKind;
+  enabled: boolean;
+  removable: boolean;
+  toggleable: boolean;
+  plugin_count: number | null;
   plugins: PluginStoreEntry[];
+  error: string | null;
+  warning: string | null;
+  from_cache: boolean;
+  fetched_at: number | null;
+}
+
+export interface PluginStore {
+  sources: PluginSource[];
+  synced_at: number | null;
+}
+
+export interface PluginSourceAction {
+  id: string;
+  name: string;
+  url: string;
+  kind: PluginSourceKind;
+  enabled: boolean;
 }
 
 export interface PluginInfo {
@@ -934,9 +961,26 @@ export const confirmPluginPackage = (token: string, trust: boolean) =>
   request<PackageInstalled>("POST", "/api/plugins/import/confirm", { token, trust });
 export const uninstallPlugin = (id: string) =>
   request<{ id: string; name: string }>("DELETE", `/api/plugins/${id}`);
-export const fetchPluginUpdates = () => request<PluginUpdates>("GET", "/api/plugins/updates");
-export const previewPluginUpdate = (id: string) =>
-  request<PackagePreview>("POST", `/api/plugins/updates/${encodeURIComponent(id)}/preview`);
+export const fetchPluginStore = (refresh = false) =>
+  request<PluginStore>("GET", `/api/plugins/store${refresh ? "?refresh=true" : ""}`);
+export const previewPluginFromStore = (id: string, sourceId: string) =>
+  request<PackagePreview>(
+    "POST",
+    `/api/plugins/store/${encodeURIComponent(id)}/preview?source=${encodeURIComponent(sourceId)}`,
+  );
+export const addPluginSource = (url: string) =>
+  request<PluginSourceAction>("POST", "/api/plugins/sources", { url });
+export const togglePluginSource = (id: string, enabled: boolean) =>
+  request<PluginSourceAction>(
+    "PATCH",
+    `/api/plugins/sources/${encodeURIComponent(id)}`,
+    { enabled },
+  );
+export const removePluginSource = (id: string) =>
+  request<PluginSourceAction>(
+    "DELETE",
+    `/api/plugins/sources/${encodeURIComponent(id)}`,
+  );
 export const fetchPluginAccount = (id: string) =>
   request<PluginAccount>("GET", `/api/plugins/${id}/account`);
 export const logoutPlugin = (id: string) => request<PluginInfo>("DELETE", `/api/plugins/${id}/oauth`);

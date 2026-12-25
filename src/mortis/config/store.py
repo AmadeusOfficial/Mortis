@@ -30,6 +30,7 @@ OLD_TYPE_SECTIONS = ("movie", "tv", "anime")
 OLD_SECRET_KEYS = ("tmdb_api_key", "proxy_username", "proxy_password")
 OLD_DISABLED_IDS = {"galgame": "mortis_official.galgame"}
 """旧版内置插件 id 改成官方插件包 id，用户原来停用过的插件升级后仍保持停用。"""
+PLUGIN_SECTION_KEYS = ("disabled", "custom_sources", "disabled_sources")
 
 
 class ConfigError(Exception):
@@ -196,7 +197,7 @@ def migrate_config(raw: dict[str, Any]) -> dict[str, Any] | None:
                 if isinstance(values, list):
                     disabled.extend(name for name in values if isinstance(name, str))
                 continue
-            if plugin_id == "index_url":
+            if plugin_id in (*PLUGIN_SECTION_KEYS, "index_url"):
                 continue
             plugin_settings[plugin_id] = values
     if plugin_settings:
@@ -213,16 +214,25 @@ def migrate_config(raw: dict[str, Any]) -> dict[str, Any] | None:
         disabled.extend(name for name in old_disabled if isinstance(name, str))
     if old_plugins is not None or old_disabled is not None:
         migrated_plugins: dict[str, Any] = {"disabled": _normalize_disabled(disabled)}
-        if isinstance(old_plugins, dict) and old_plugins.get("index_url"):
-            migrated_plugins["index_url"] = old_plugins["index_url"]
+        if isinstance(old_plugins, dict):
+            for key in ("custom_sources", "disabled_sources"):
+                if isinstance(old_plugins.get(key), list):
+                    migrated_plugins[key] = old_plugins[key]
         migrated["plugins"] = migrated_plugins
     plugins_now = migrated.get("plugins")
-    if isinstance(plugins_now, dict) and isinstance(plugins_now.get("disabled"), list):
-        normalized = _normalize_disabled(
-            [name for name in plugins_now["disabled"] if isinstance(name, str)]
-        )
-        if normalized != plugins_now["disabled"]:
-            migrated["plugins"] = {**plugins_now, "disabled": normalized}
+    if isinstance(plugins_now, dict):
+        cleaned = dict(plugins_now)
+        changed = cleaned.pop("index_url", None) is not None
+        # 旧版只在这里放官方索引地址；现在官方源内置，旧键直接去掉。
+        if isinstance(cleaned.get("disabled"), list):
+            normalized = _normalize_disabled(
+                [name for name in cleaned["disabled"] if isinstance(name, str)]
+            )
+            if normalized != cleaned["disabled"]:
+                cleaned["disabled"] = normalized
+                changed = True
+        if changed:
+            migrated["plugins"] = cleaned
 
     playback = migrated.get("playback")
     if isinstance(playback, dict) and playback.get("player") == "potplayer":
@@ -287,11 +297,12 @@ def _config_is_old(raw: dict[str, Any]) -> bool:
         # 旧默认播放器 PotPlayer 要迁移成空。
         return True
     plugins = raw.get("plugins")
-    if isinstance(plugins, dict) and any(
-        key not in ("disabled", "index_url") for key in plugins
-    ):
-        # 新结构的 [plugins] 只有 disabled/index_url，其余键都是旧版按插件 id 分的节。
-        return True
+    if isinstance(plugins, dict):
+        if "index_url" in plugins:
+            return True
+        if any(key not in PLUGIN_SECTION_KEYS for key in plugins):
+            # 新结构的 [plugins] 只放插件和插件源，其余键都是旧版按插件 id 分的节。
+            return True
     return isinstance(plugins, dict) and isinstance(plugins.get("disabled"), list) and any(
         name in OLD_DISABLED_IDS for name in plugins["disabled"]
     )

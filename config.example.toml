@@ -223,8 +223,12 @@ ffmpeg = ""
 [plugins]
 # 停用的插件 id
 disabled = []
-# 官方插件仓库 index.json 地址（http:// 或 https://），留空不去检查更新
-index_url = ""
+# 用户自己添加的插件源；官方源内置，官方收录的社区源从官方索引读取
+# [[plugins.custom_sources]]
+# url = "https://example.com/mortis-plugins/index.json"
+# name = "我的插件源"
+# 停用的社区源或自定义源 URL
+disabled_sources = []
 
 [ai]
 # 智能体用的模型接口，OpenAI 兼容的 Chat Completions；key 写在 secrets.toml 的 [ai]

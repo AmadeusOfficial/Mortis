@@ -479,6 +479,33 @@ def test_playback_potplayer_migrates_to_default(tmp_path: Path) -> None:
     assert raw["playback"] == {"player": ""}
 
 
+def test_legacy_plugins_index_url_is_removed_and_sources_kept(tmp_path: Path) -> None:
+    store = ConfigStore(tmp_path)
+    store.config_path.write_text(
+        '[plugins]\n'
+        'disabled = ["me.off"]\n'
+        'index_url = "https://old.test/index.json"\n'
+        'disabled_sources = ["http://off.test/index.json"]\n'
+        '[[plugins.custom_sources]]\n'
+        'url = "http://custom.test/index.json"\n'
+        'name = "我的源"\n',
+        encoding="utf-8",
+    )
+
+    config = store.load_config()
+
+    assert config.plugins.disabled == ["me.off"]
+    assert [source.url for source in config.plugins.custom_sources] == [
+        "http://custom.test/index.json"
+    ]
+    assert config.plugins.disabled_sources == ["http://off.test/index.json"]
+    raw = tomllib.loads(store.config_path.read_text(encoding="utf-8"))
+    assert "index_url" not in raw["plugins"]
+    assert raw["plugins"]["custom_sources"] == [
+        {"url": "http://custom.test/index.json", "name": "我的源"}
+    ]
+
+
 def test_migration_does_not_leak_secrets_in_errors(tmp_path: Path) -> None:
     store = ConfigStore(tmp_path)
     store.secrets_path.write_text(

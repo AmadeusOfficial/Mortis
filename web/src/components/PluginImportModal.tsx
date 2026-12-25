@@ -5,13 +5,20 @@ import { useState } from "react";
 import {
   type PackagePreview,
   type PluginCapability,
+  type PluginSourceKind,
   confirmPluginPackage,
   uninstallPlugin,
 } from "../api";
 import { Pill } from "./ui";
 
 export const TRUST_WARNING =
-  "导入的插件是在本机运行的 Python 代码，现有检查只是约定检查，不是沙箱，只导入你信任的插件";
+  "插件是在本机运行的 Python 代码，没有沙箱，只安装你信任的插件";
+
+export interface PreviewContext {
+  sourceName?: string;
+  sourceKind?: PluginSourceKind;
+  author?: string;
+}
 
 const CAPABILITY_LABELS: Record<PluginCapability, string> = {
   data_type: "数据类型",
@@ -29,7 +36,7 @@ function formatSize(bytes: number): string {
 
 function invalidatePluginQueries(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: ["plugins"] });
-  void queryClient.invalidateQueries({ queryKey: ["plugin-updates"] });
+  void queryClient.invalidateQueries({ queryKey: ["plugin-store"] });
   void queryClient.invalidateQueries({ queryKey: ["data-types"] });
   void queryClient.invalidateQueries({ queryKey: ["libraries"] });
   void queryClient.invalidateQueries({ queryKey: ["source-orders"] });
@@ -40,10 +47,12 @@ function invalidatePluginQueries(queryClient: ReturnType<typeof useQueryClient>)
 export function PluginImportModal({
   preview,
   title = "导入插件",
+  context,
   onClose,
 }: {
   preview: PackagePreview;
   title?: string;
+  context?: PreviewContext;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -67,6 +76,14 @@ export function PluginImportModal({
   });
   const sources = preview.sources.map((source) => source.name);
   const players = preview.players.map((player) => player.name);
+  const sourceLine =
+    context?.sourceName === undefined
+      ? null
+      : context.sourceKind === "official"
+        ? `来源：${context.sourceName}`
+        : `来源：${context.sourceName}（${context.sourceKind === "curated" ? "官方收录" : "自定义"}）`;
+  const community =
+    context?.sourceKind !== undefined && context.sourceKind !== "official";
 
   return (
     <Modal opened onClose={install.isPending ? () => undefined : onClose} title={title} size="xl">
@@ -77,6 +94,11 @@ export function PluginImportModal({
         <Stack gap={4}>
           <Group gap="xs" wrap="wrap">
             <Text fw={600}>{preview.name}</Text>
+            {context?.sourceKind !== undefined && (
+              <Pill tone={community ? "warn" : "accent"}>
+                {community ? "社区（未审核）" : "官方"}
+              </Pill>
+            )}
             <Pill tone="neutral">
               <span className="mo-mono">{preview.version}</span>
             </Pill>
@@ -87,9 +109,16 @@ export function PluginImportModal({
             ))}
           </Group>
           <Text size="xs" c="var(--mo-muted)">
-            id：<span className="mo-mono">{preview.id}</span>　接口版本 {preview.api_version}
+            id：<span className="mo-mono">{preview.id}</span>
+            {context?.author !== undefined && context.author !== "" && `　作者：${context.author}`}
+            　接口版本 {preview.api_version}
             {preview.min_mortis_version !== null && `　需要莫提斯 ${preview.min_mortis_version} 或更高`}
           </Text>
+          {sourceLine !== null && (
+            <Text size="xs" c="var(--mo-muted)">
+              {sourceLine}
+            </Text>
+          )}
           {sources.length > 0 && (
             <Text size="xs" c="var(--mo-muted)">
               带来源：{sources.join("、")}
@@ -165,8 +194,7 @@ export function PluginImportModal({
           <Code>{preview.package_hash}</Code>
         </Text>
         <Text size="xs" c="var(--mo-muted)">
-          点「确认导入」后，莫提斯才会试运行这个插件（检查并真的 import
-          一遍），这一步会执行插件代码，不是安全检查。
+          确认后会试运行插件（检查并真的 import 一遍），这一步会执行插件代码，不是安全检查。
         </Text>
 
         <Checkbox

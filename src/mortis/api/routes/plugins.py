@@ -1,7 +1,7 @@
 import logging
 import threading
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from mortis.api.deps import ServicesDep
-from mortis.config.models import validation_problems
+from mortis.config.models import PluginsConfig, PluginSourceConfig, validation_problems
 from mortis.errors import UserError
 from mortis.extensions.host import (
     EXECUTABLES,
@@ -32,13 +32,25 @@ from mortis.plugins.oauth import OAuthStates, authorize_url, client_values, exch
 from mortis.plugins.packaging import PluginInstaller, Preview
 from mortis.plugins.registry import USER_FOLDER, PluginInfo
 from mortis.plugins.settings_form import form_schema, storable
+from mortis.plugins.sources import (
+    OFFICIAL_SOURCE_ID,
+    SourceDef,
+    configured_sources,
+)
+from mortis.plugins.sources import (
+    source_id as make_source_id,
+)
 from mortis.plugins.store import (
+    OFFICIAL_INDEX_URL,
+    IndexResult,
     StoreCheck,
+    StoreEntry,
     check_entry,
     compare_versions,
     compat_problem,
     download_to_upload,
     load_index,
+    read_cached_index,
     resolve_download,
 )
 from mortis.plugins.store import (
@@ -469,15 +481,48 @@ class PluginStoreEntryOut(BaseModel):
     reason: str | None
 
 
-class PluginUpdatesOut(BaseModel):
-    index_url: str
-    fetched_at: float | None
-    from_cache: bool
-    warning: str | None
-    plugins: list[PluginStoreEntryOut]
+class PluginSourceOut(BaseModel):
+    id: str
+    name: str
+    url: str
+    kind: str
+    enabled: bool
+    removable: bool
+    toggleable: bool
+    plugin_count: int | None = None
+    plugins: list[PluginStoreEntryOut] = []
+    error: str | None = None
+    warning: str | None = None
+    from_cache: bool = False
+    fetched_at: float | None = None
 
 
-def _entry_out(check: StoreCheck) -> PluginStoreEntryOut:
+class PluginStoreOut(BaseModel):
+    sources: list[PluginSourceOut]
+    synced_at: float | None = None
+
+
+class PluginSourceAddIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+
+
+class PluginSourceToggleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+class PluginSourceActionOut(BaseModel):
+    id: str
+    name: str
+    url: str
+    kind: str
+    enabled: bool
+
+
+def _entry_out(check: StoreCheck, *, official: bool) -> PluginStoreEntryOut:
     entry = check.entry
     return PluginStoreEntryOut(
         id=entry.id,
@@ -487,7 +532,8 @@ def _entry_out(check: StoreCheck) -> PluginStoreEntryOut:
         version=entry.version,
         api_version=entry.api_version,
         min_mortis_version=entry.min_mortis_version,
-        official=entry.official,
+        # 是否官方只看插件源，不信任远程索引自己写的 official。
+        official=official,
         changelog=entry.changelog,
         download_url=check.download_url,
         installed=check.installed,
@@ -498,67 +544,298 @@ def _entry_out(check: StoreCheck) -> PluginStoreEntryOut:
     )
 
 
-@router.get("/plugins/updates", response_model=PluginUpdatesOut)
-def list_plugin_updates(services: ServicesDep, request: Request) -> PluginUpdatesOut:
-    """读用户配置的插件索引，列出条目并标出已安装插件有没有新版本。"""
-    url = services.config_store.load_config().plugins.index_url
-    if not url:
-        return PluginUpdatesOut(
-            index_url="",
-            fetched_at=None,
-            from_cache=False,
-            warning="还没有配置插件索引地址",
-            plugins=[],
-        )
-    with services.http_client() as client:
-        result = load_index(client, url, store_cache_path(services.data_dir))
-    entries = [
-        check_entry(
-            entry,
-            index_url=url,
-            installed_version=(
-                info.version
-                if (info := services.plugins.get(entry.id)) is not None
-                else None
-            ),
-        )
-        for entry in result.index.plugins
-    ]
-    return PluginUpdatesOut(
-        index_url=url,
-        fetched_at=result.fetched_at,
-        from_cache=result.from_cache,
-        warning=result.warning,
-        plugins=[_entry_out(check) for check in entries],
+def _failed_source(source: SourceDef, error: str) -> PluginSourceOut:
+    return PluginSourceOut(
+        id=source.id,
+        name=source.name,
+        url=source.url,
+        kind=source.kind,
+        enabled=source.enabled,
+        removable=source.removable,
+        toggleable=source.toggleable,
+        error=error,
     )
 
 
-@router.post("/plugins/updates/{plugin_id}/preview", response_model=PreviewOut)
-def preview_plugin_update(
-    plugin_id: str, services: ServicesDep, request: Request
-) -> PreviewOut:
-    """按索引下载已安装插件的新版本，校验 sha256 后交给导入预览；安装仍走 confirm 和信任确认。"""
-    url = services.config_store.load_config().plugins.index_url
-    if not url:
-        raise UserError("还没有配置插件索引地址", status_code=400)
-    info = services.plugins.get(plugin_id)
-    if info is None:
-        raise UserError("只能更新已经安装的插件", status_code=400)
+def _store_snapshot(services: Services, *, refresh: bool = False) -> PluginStoreOut:
+    config = services.config_store.load_config()
+    installed = {info.id: info.version for info in services.plugins.all()}
     with services.http_client() as client:
-        result = load_index(client, url, store_cache_path(services.data_dir))
-        entry = next((item for item in result.index.plugins if item.id == plugin_id), None)
-        if entry is None:
-            raise UserError("插件索引里没有这个插件", status_code=404)
-        if compare_versions(entry.version, info.version) <= 0:
+        official_result: IndexResult | None = None
+        official_error: str | None = None
+        try:
+            official_result = load_index(
+                client,
+                OFFICIAL_INDEX_URL,
+                store_cache_path(services.data_dir, OFFICIAL_INDEX_URL),
+                refresh=refresh,
+            )
+        except UserError as error:
+            official_error = error.message
+        official_index = official_result.index if official_result is not None else None
+        definitions = configured_sources(official_index, config.plugins)
+        source_outs: list[PluginSourceOut] = []
+        synced_at: float | None = None
+        for source in definitions:
+            cache = store_cache_path(services.data_dir, source.url)
+            if not source.enabled:
+                cached = read_cached_index(cache, source.url)
+                source_outs.append(
+                    PluginSourceOut(
+                        id=source.id,
+                        name=source.name,
+                        url=source.url,
+                        kind=source.kind,
+                        enabled=False,
+                        removable=source.removable,
+                        toggleable=source.toggleable,
+                        plugin_count=len(cached.index.plugins) if cached is not None else None,
+                        from_cache=cached is not None,
+                        fetched_at=cached.fetched_at if cached is not None else None,
+                    )
+                )
+                continue
+            result: IndexResult | None = None
+            if source.id == OFFICIAL_SOURCE_ID:
+                if official_error is not None:
+                    source_outs.append(_failed_source(source, official_error))
+                    continue
+                result = official_result
+            else:
+                try:
+                    result = load_index(client, source.url, cache, refresh=refresh)
+                except UserError as failure:
+                    source_outs.append(_failed_source(source, failure.message))
+                    continue
+            assert result is not None
+            entries = [
+                _entry_out(
+                    check_entry(
+                        entry,
+                        index_url=source.url,
+                        installed_version=installed.get(entry.id),
+                    ),
+                    official=source.is_official,
+                )
+                for entry in result.index.plugins
+            ]
+            source_outs.append(
+                PluginSourceOut(
+                    id=source.id,
+                    name=source.name,
+                    url=source.url,
+                    kind=source.kind,
+                    enabled=True,
+                    removable=source.removable,
+                    toggleable=source.toggleable,
+                    plugin_count=len(entries),
+                    plugins=entries,
+                    warning=result.warning,
+                    from_cache=result.from_cache,
+                    fetched_at=result.fetched_at,
+                )
+            )
+            if synced_at is None or result.fetched_at > synced_at:
+                synced_at = result.fetched_at
+    return PluginStoreOut(sources=source_outs, synced_at=synced_at)
+
+
+def _cached_sources(services: Services, config: PluginsConfig) -> list[SourceDef]:
+    cached = read_cached_index(
+        store_cache_path(services.data_dir, OFFICIAL_INDEX_URL), OFFICIAL_INDEX_URL
+    )
+    return configured_sources(cached.index if cached is not None else None, config)
+
+
+def _action_out(source: SourceDef, *, enabled: bool) -> PluginSourceActionOut:
+    return PluginSourceActionOut(
+        id=source.id,
+        name=source.name,
+        url=source.url,
+        kind=source.kind,
+        enabled=enabled,
+    )
+
+
+@router.get("/plugins/store", response_model=PluginStoreOut)
+def list_plugin_store(
+    services: ServicesDep, refresh: bool = Query(default=False)
+) -> PluginStoreOut:
+    """列出所有插件源和其中的插件；不管条目里的 official，是否官方只由来源决定。"""
+    return _store_snapshot(services, refresh=refresh)
+
+
+@router.post("/plugins/sources", response_model=PluginSourceActionOut)
+def add_plugin_source(body: PluginSourceAddIn, services: ServicesDep) -> PluginSourceActionOut:
+    url = body.url.strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise UserError("插件源地址要以 http:// 或 https:// 开头", status_code=400)
+    config = services.config_store.load_config()
+    if url == OFFICIAL_INDEX_URL:
+        raise UserError("官方插件源已内置，不用重复添加", status_code=400)
+    if any(item.url == url for item in config.plugins.custom_sources):
+        raise UserError("这个插件源已经在自定义插件源里", status_code=400)
+    if any(
+        source.url == url and source.kind != "custom"
+        for source in _cached_sources(services, config.plugins)
+    ):
+        raise UserError("这个插件源已在官方源或官方收录列表里", status_code=400)
+    with services.http_client() as client:
+        try:
+            load_index(
+                client,
+                url,
+                store_cache_path(services.data_dir, url),
+                refresh=True,
+            )
+        except UserError as error:
+            raise UserError(f"无法添加这个插件源：{error.message}", status_code=400) from None
+    updated = config.plugins.model_copy(deep=True)
+    updated.custom_sources.append(PluginSourceConfig(url=url))
+    services.config_store.save_section("plugins", updated)
+    source = SourceDef(
+        id=make_source_id("custom", url),
+        name=parsed.hostname or url,
+        url=url,
+        kind="custom",
+        enabled=True,
+    )
+    return _action_out(source, enabled=True)
+
+
+@router.patch("/plugins/sources/{source_id_value}", response_model=PluginSourceActionOut)
+def toggle_plugin_source(
+    source_id_value: str, body: PluginSourceToggleIn, services: ServicesDep
+) -> PluginSourceActionOut:
+    if source_id_value == OFFICIAL_SOURCE_ID:
+        raise UserError("官方插件源不能停用", status_code=400)
+    config = services.config_store.load_config()
+    source = next(
+        (item for item in _cached_sources(services, config.plugins) if item.id == source_id_value),
+        None,
+    )
+    if source is None or not source.toggleable:
+        raise UserError("插件源不存在", status_code=404)
+    updated = config.plugins.model_copy(deep=True)
+    remaining = [url for url in updated.disabled_sources if url != source.url]
+    if not body.enabled:
+        remaining.append(source.url)
+    updated.disabled_sources = remaining
+    services.config_store.save_section("plugins", updated)
+    return _action_out(source, enabled=body.enabled)
+
+
+@router.delete("/plugins/sources/{source_id_value}", response_model=PluginSourceActionOut)
+def remove_plugin_source(source_id_value: str, services: ServicesDep) -> PluginSourceActionOut:
+    if source_id_value == OFFICIAL_SOURCE_ID:
+        raise UserError("官方插件源不能移除", status_code=400)
+    config = services.config_store.load_config()
+    custom = next(
+        (
+            item
+            for item in config.plugins.custom_sources
+            if make_source_id("custom", item.url) == source_id_value
+        ),
+        None,
+    )
+    if custom is None:
+        curated = next(
+            (
+                item
+                for item in _cached_sources(services, config.plugins)
+                if item.id == source_id_value
+            ),
+            None,
+        )
+        if curated is not None and curated.kind == "curated":
+            raise UserError("官方收录的社区源不能移除，可以停用", status_code=400)
+        raise UserError("插件源不存在", status_code=404)
+    name = custom.name.strip() or urlparse(custom.url).hostname or custom.url
+    updated = config.plugins.model_copy(deep=True)
+    updated.custom_sources = [
+        item for item in updated.custom_sources if item.url != custom.url
+    ]
+    updated.disabled_sources = [url for url in updated.disabled_sources if url != custom.url]
+    services.config_store.save_section("plugins", updated)
+    source = SourceDef(
+        id=source_id_value,
+        name=name,
+        url=custom.url,
+        kind="custom",
+        enabled=False,
+    )
+    # 移除源不卸载已安装的插件，只把源从列表里拿掉。
+    return _action_out(source, enabled=False)
+
+
+@router.post("/plugins/store/{plugin_id}/preview", response_model=PreviewOut)
+def preview_store_plugin(
+    plugin_id: str,
+    services: ServicesDep,
+    request: Request,
+    source: str | None = Query(default=None),
+) -> PreviewOut:
+    """按插件源里的条目下载插件包，校验 sha256 后交给导入预览；安装和更新都走信任确认。"""
+    config = services.config_store.load_config()
+    info = services.plugins.get(plugin_id)
+    with services.http_client() as client:
+        official_result: IndexResult | None = None
+        try:
+            official_result = load_index(
+                client,
+                OFFICIAL_INDEX_URL,
+                store_cache_path(services.data_dir, OFFICIAL_INDEX_URL),
+            )
+        except UserError:
+            pass
+        definitions = configured_sources(
+            official_result.index if official_result is not None else None, config.plugins
+        )
+        if source is not None:
+            definitions = [item for item in definitions if item.id == source]
+            if not definitions:
+                raise UserError("插件源不存在", status_code=404)
+        found: tuple[SourceDef, StoreEntry] | None = None
+        for definition in definitions:
+            if not definition.enabled:
+                continue
+            if definition.id == OFFICIAL_SOURCE_ID:
+                if official_result is None:
+                    continue
+                result = official_result
+            else:
+                try:
+                    result = load_index(
+                        client,
+                        definition.url,
+                        store_cache_path(services.data_dir, definition.url),
+                    )
+                except UserError:
+                    continue
+            entry = next(
+                (item for item in result.index.plugins if item.id == plugin_id), None
+            )
+            if entry is not None:
+                found = (definition, entry)
+                break
+        if found is None:
+            raise UserError("插件源里没有这个插件", status_code=404)
+        definition, entry = found
+        if info is not None and compare_versions(entry.version, info.version) <= 0:
             raise UserError("已经是最新版本，没有可更新的内容", status_code=400)
         problem = compat_problem(entry)
         if problem is not None:
             raise UserError(problem, status_code=400)
-        download_url = resolve_download(entry, url)
+        download_url = resolve_download(entry, definition.url)
         installer = _installer(services, request)
         upload = installer.begin_upload()
-        download_to_upload(client, download_url, upload, entry.sha256)
-        preview = upload.finish()
+        try:
+            download_to_upload(client, download_url, upload, entry.sha256)
+            preview = upload.finish()
+        except BaseException:
+            upload.abort()
+            raise
     if preview.id != entry.id:
         raise UserError("插件包里的插件 id 和索引不一致，已拒绝安装")
     if preview.version != entry.version:

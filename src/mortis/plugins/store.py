@@ -1,8 +1,9 @@
-"""官方插件索引：读取、缓存、兼容性判断和下载校验。
+"""插件索引：读取、缓存、兼容性判断和下载校验。
 
-索引是一个静态 JSON（schema = 1），由用户配置的 index_url 指向。下载地址可以是
-http(s):// 绝对地址，也可以相对索引地址解析。检查更新只读索引，不会自动安装；
-安装仍然走 PluginInstaller 的预览、信任确认和覆盖流程。
+插件索引是静态 JSON（schema 1 或 2）：`plugins` 是插件条目；schema 2 还可以带
+`community_sources`，只有官方索引用它维护官方收录的社区源目录。下载地址可以是
+http(s):// 绝对地址，也可以相对索引地址解析。读取索引不会自动安装；安装仍然走
+PluginInstaller 的预览、信任确认和覆盖流程。
 """
 
 from __future__ import annotations
@@ -30,11 +31,13 @@ from mortis.plugins.loader import (
 from mortis.plugins.packaging import Upload
 from mortis.version import get_version
 
-INDEX_SCHEMA = 1
+INDEX_SCHEMA = 2
+SUPPORTED_SCHEMAS = (1, 2)
 INDEX_MAX_BYTES = 1024 * 1024
 INDEX_TIMEOUT_SECONDS = 10.0
 INDEX_TTL_SECONDS = 3600.0
 CACHE_FOLDER = Path("cache") / "plugins"
+OFFICIAL_INDEX_URL = "https://amadeusofficial.github.io/mortis-plugins/index.json"
 
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -50,9 +53,20 @@ class StoreEntry(BaseModel):
     api_version: int
     min_mortis_version: str | None = None
     official: bool = False
+    """只用于兼容官方索引里原有的字段；是否官方由插件源决定，不能信任远程值。"""
     download: str
     sha256: str
     changelog: str = ""
+
+
+class CommunitySource(BaseModel):
+    """官方索引里收录的社区源目录项。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    url: str
+    author: str = ""
 
 
 class StoreIndex(BaseModel):
@@ -61,6 +75,7 @@ class StoreIndex(BaseModel):
     schema_version: int = Field(default=INDEX_SCHEMA, alias="schema")
     updated_at: str | None = None
     plugins: list[StoreEntry] = []
+    community_sources: list[CommunitySource] = []
 
 
 @dataclass(frozen=True)
@@ -82,6 +97,14 @@ class StoreCheck:
     update_available: bool
 
 
+def _check_http_url(url: str, *, what: str) -> str:
+    value = url.strip()
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise UserError(f"{what}不是 http/https 地址")
+    return value
+
+
 def parse_index(text: str) -> StoreIndex:
     try:
         raw: Any = json.loads(text)
@@ -89,8 +112,9 @@ def parse_index(text: str) -> StoreIndex:
         raise UserError(f"插件索引不是有效的 JSON：{error.msg}") from None
     if not isinstance(raw, dict):
         raise UserError("插件索引格式不对：最外层必须是对象")
-    if raw.get("schema") != INDEX_SCHEMA:
-        raise UserError(f"插件索引格式不对：schema 必须是 {INDEX_SCHEMA}")
+    schema = raw.get("schema")
+    if schema not in SUPPORTED_SCHEMAS:
+        raise UserError("插件索引格式不对：schema 必须是 1 或 2")
     plugins = raw.get("plugins")
     if not isinstance(plugins, list):
         raise UserError("插件索引格式不对：缺少 plugins 列表")
@@ -98,6 +122,9 @@ def parse_index(text: str) -> StoreIndex:
         index = StoreIndex.model_validate(raw)
     except ValidationError as error:
         raise UserError(f"插件索引格式不对：{_first_problem(error)}") from None
+    if schema == 1:
+        # schema 1 没有社区源目录；远程就算塞了字段也不认。
+        index.community_sources = []
     seen: set[str] = set()
     for entry in index.plugins:
         if id_problem(entry.id) or not has_namespace(entry.id):
@@ -121,6 +148,16 @@ def parse_index(text: str) -> StoreIndex:
             raise UserError(
                 f"插件 {entry.id} 的 min_mortis_version「{entry.min_mortis_version}」不是版本号"
             )
+    seen_sources: set[str] = set()
+    for source in index.community_sources:
+        source.name = source.name.strip()
+        source.author = source.author.strip()
+        if not source.name:
+            raise UserError("插件索引里的社区源缺少名称")
+        source.url = _check_http_url(source.url, what="插件索引里的社区源地址")
+        if source.url in seen_sources:
+            raise UserError(f"插件索引里重复的社区源：{source.url}")
+        seen_sources.add(source.url)
     return index
 
 
@@ -176,8 +213,10 @@ def compare_versions(left: str, right: str) -> int:
     return (a > b) - (a < b)
 
 
-def cache_path(data_dir: Path) -> Path:
-    return data_dir / CACHE_FOLDER / "index.json"
+def cache_path(data_dir: Path, url: str) -> Path:
+    """每个索引地址单独一个缓存文件，互不覆盖。"""
+    key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+    return data_dir / CACHE_FOLDER / f"{key}.json"
 
 
 def _read_cache(path: Path, url: str) -> tuple[StoreIndex, float] | None:
@@ -198,13 +237,22 @@ def _read_cache(path: Path, url: str) -> tuple[StoreIndex, float] | None:
     return index, float(fetched_at)
 
 
+def read_cached_index(path: Path, url: str) -> IndexResult | None:
+    """只读缓存，不联网；用于停用的源在管理弹窗里显示上次同步到的插件数。"""
+    cached = _read_cache(path, url)
+    if cached is None:
+        return None
+    index, fetched_at = cached
+    return IndexResult(index=index, from_cache=True, warning=None, fetched_at=fetched_at)
+
+
 def _write_cache(path: Path, url: str, text: str, fetched_at: float) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"index_url": url, "fetched_at": fetched_at, "index": text}
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     except OSError:
-        # 缓存写不了不影响检查更新，只是下次还要联网。
+        # 缓存写不了不影响使用，只是下次还要联网。
         pass
 
 
@@ -216,20 +264,22 @@ def _download_text(client: httpx.Client, url: str) -> str:
             "GET", url, timeout=INDEX_TIMEOUT_SECONDS, follow_redirects=True
         ) as response:
             if response.status_code >= 400:
-                raise UserError(f"插件索引返回 HTTP {response.status_code}")
+                raise UserError(f"HTTP {response.status_code}")
             for chunk in response.iter_bytes():
                 total += len(chunk)
                 if total > INDEX_MAX_BYTES:
-                    raise UserError("插件索引太大（上限 1 MB）")
+                    raise UserError("插件源返回的内容太大（上限 1 MB）")
                 chunks.append(chunk)
     except UserError:
         raise
+    except httpx.TimeoutException:
+        raise UserError("连接超时") from None
     except httpx.HTTPError as error:
-        raise UserError(f"连不上插件索引：{type(error).__name__}") from None
+        raise UserError(f"无法连接（{type(error).__name__}）") from None
     try:
         return b"".join(chunks).decode("utf-8")
     except UnicodeDecodeError:
-        raise UserError("插件索引不是 UTF-8 文本") from None
+        raise UserError("插件源返回的不是 UTF-8 文本") from None
 
 
 def load_index(
@@ -239,11 +289,12 @@ def load_index(
     *,
     ttl: float = INDEX_TTL_SECONDS,
     now: float | None = None,
+    refresh: bool = False,
 ) -> IndexResult:
     """读取索引；缓存未过期直接用缓存，拉取失败时退回旧缓存并带上提示。"""
     current = time.time() if now is None else now
     cached = _read_cache(path, url)
-    if cached is not None:
+    if cached is not None and not refresh:
         index, fetched_at = cached
         if current - fetched_at < ttl:
             return IndexResult(index=index, from_cache=True, warning=None, fetched_at=fetched_at)
@@ -256,7 +307,7 @@ def load_index(
             return IndexResult(
                 index=index,
                 from_cache=True,
-                warning=f"检查更新失败，显示的是上次缓存：{error}",
+                warning=f"更新失败，显示的是上次缓存：{error}",
                 fetched_at=fetched_at,
             )
         raise
@@ -317,6 +368,9 @@ def download_to_upload(
     except UserError:
         upload.abort()
         raise
+    except httpx.TimeoutException:
+        upload.abort()
+        raise UserError("下载插件包失败：连接超时") from None
     except httpx.HTTPError as error:
         upload.abort()
         raise UserError(f"下载插件包失败：{type(error).__name__}") from None

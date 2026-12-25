@@ -25,25 +25,34 @@ import {
   type PluginCapability,
   type PluginHookState,
   type PluginInfo,
+  type PluginSource,
+  type PluginStoreEntry,
   checkPluginPackage,
   enablePluginHook,
   fetchDataTypes,
   fetchPluginAccount,
-  fetchPluginUpdates,
+  fetchPluginStore,
   fetchPlugins,
-  fetchSettings,
   logoutPlugin,
   pluginLoginUrl,
-  previewPluginUpdate,
+  previewPluginFromStore,
   providesAlone,
   reloadPlugins,
-  saveSettingsSection,
   updateHook,
   updatePlugin,
 } from "../api";
 import styles from "../pages/SettingsPage.module.css";
-import { IconRefresh } from "../icons";
-import { PluginImportModal, UninstallModal } from "./PluginImportModal";
+import { IconPlugin, IconRefresh } from "../icons";
+import {
+  type PreviewContext,
+  PluginImportModal,
+  UninstallModal,
+} from "./PluginImportModal";
+import {
+  PluginStorePanel,
+  SourceManagerModal,
+  pluginStoreCount,
+} from "./PluginStore";
 import type { PluginSettingsFormHandle } from "./PluginSettingsForm";
 import { SettingCard, SettingRow } from "./settings/SettingLayout";
 import { Pill } from "./ui";
@@ -124,10 +133,16 @@ function useToggleMutation() {
   });
 }
 
-// 插件页：只管理启用、重载和加载错误，设置表单在各来源和类型页里。
+// 插件页：已安装标签管理启用、重载和加载错误；插件商店标签从各插件源安装和更新。
 export function PluginsSection() {
   const { plugins, typeName } = usePlugins();
   const queryClient = useQueryClient();
+  const [tab, setTab] = useState<"installed" | "store">("installed");
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [preview, setPreview] = useState<PackagePreview | null>(null);
+  const [previewTitle, setPreviewTitle] = useState("导入插件");
+  const [previewContext, setPreviewContext] = useState<PreviewContext | undefined>(undefined);
+  const [removing, setRemoving] = useState<PluginInfo | null>(null);
 
   const reload = useMutation({
     mutationFn: reloadPlugins,
@@ -143,73 +158,66 @@ export function PluginsSection() {
 
   const toggle = useToggleMutation();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [preview, setPreview] = useState<PackagePreview | null>(null);
-  const [previewTitle, setPreviewTitle] = useState("导入插件");
-  const [removing, setRemoving] = useState<PluginInfo | null>(null);
-  const settings = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
-  const savedIndexUrl = settings.data?.plugins.index_url ?? "";
-  const [indexInput, setIndexInput] = useState("");
-  useEffect(() => {
-    if (settings.data !== undefined) {
-      setIndexInput(settings.data.plugins.index_url);
-    }
-  }, [settings.data]);
-  const updates = useQuery({
-    queryKey: ["plugin-updates", savedIndexUrl],
-    queryFn: fetchPluginUpdates,
-    enabled: savedIndexUrl !== "",
-  });
-  const saveIndex = useMutation({
-    mutationFn: async (url: string) => {
-      if (settings.data === undefined) {
-        throw new Error("设置还没读完，请稍后再试");
-      }
-      return saveSettingsSection("plugins", {
-        disabled: settings.data.plugins.disabled,
-        index_url: url,
-      });
+  const store = useQuery({ queryKey: ["plugin-store"], queryFn: () => fetchPluginStore() });
+  const refreshStore = useMutation({
+    mutationFn: () => fetchPluginStore(true),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["plugin-store"], data);
     },
-    onSuccess: (saved) => {
-      queryClient.setQueryData(["settings"], saved);
-      void queryClient.invalidateQueries({ queryKey: ["plugin-updates"] });
-      notifications.show({ color: "green", message: "插件索引地址已保存" });
-    },
-    onError: (error) => notifications.show({ color: "red", message: error.message }),
+    onError: (error) =>
+      notifications.show({ color: "red", title: "刷新失败", message: error.message }),
   });
+  const storeError = store.isError
+    ? store.error.message
+    : refreshStore.isError
+      ? refreshStore.error.message
+      : null;
+  const refreshStoreData = () => {
+    void queryClient.invalidateQueries({ queryKey: ["plugin-store"] });
+  };
+
   // 上传只做静态检查，不执行插件代码；通过后弹出预览，由用户确认。
   const check = useMutation({
     mutationFn: checkPluginPackage,
     onSuccess: (result) => {
       setPreviewTitle("导入插件");
+      setPreviewContext(undefined);
       setPreview(result);
     },
     onError: (error) =>
       notifications.show({ color: "red", title: "这个压缩包不能导入", message: error.message }),
   });
-  const updatePreview = useMutation({
-    mutationFn: previewPluginUpdate,
-    onSuccess: (result) => {
-      setPreviewTitle("更新插件");
+  const previewFromStore = useMutation({
+    mutationFn: ({ entry, source }: { entry: PluginStoreEntry; source: PluginSource }) =>
+      previewPluginFromStore(entry.id, source.id),
+    onSuccess: (result, variables) => {
+      setPreviewTitle(variables.entry.installed ? "更新插件" : "安装插件");
+      setPreviewContext({
+        sourceName: variables.source.name,
+        sourceKind: variables.source.kind,
+        author: variables.entry.author,
+      });
       setPreview(result);
     },
-    onError: (error) =>
-      notifications.show({ color: "red", title: "暂时不能更新", message: error.message }),
+    onError: (error, variables) =>
+      notifications.show({
+        color: "red",
+        title: variables.entry.installed ? "暂时不能更新" : "暂时不能安装",
+        message: error.message,
+      }),
   });
-  const updateList = (updates.data?.plugins ?? []).filter((entry) => entry.update_available);
-  const checkUpdates = () => {
-    if (savedIndexUrl === "") {
-      notifications.show({ message: "请先填写并保存插件索引地址" });
-      return;
-    }
-    void updates.refetch();
-  };
+  const rootPlugins = (plugins.data ?? []).filter((plugin) => plugin.parent === null);
+  const installedCount = rootPlugins.length;
+  const storeCount = pluginStoreCount(store.data);
 
   return (
-    <SettingCard
-      title="插件"
-      description="插件从数据目录的 plugins 目录和导入的 zip 加载。主程序不再自带业务插件；停用后不参与识别和刮削，已有的条目保留。来源插件的设置在「来源」里，播放插件的设置在「播放」里。"
-      actions={
-        <Group gap="xs">
+    <div>
+      <div className={styles.pluginHeader}>
+        <div>
+          <h2 className={styles.pluginTitle}>插件</h2>
+          <p className={styles.pluginDesc}>管理已安装的插件，或从插件源安装新插件。</p>
+        </div>
+        <Group gap="xs" wrap="nowrap">
           <input
             ref={fileInput}
             type="file"
@@ -231,166 +239,136 @@ export function PluginsSection() {
           >
             导入插件（zip）
           </Button>
-          <Button
-            variant="default"
-            size="sm"
-            leftSection={<IconRefresh size={15} />}
-            loading={reload.isPending}
-            onClick={() => reload.mutate()}
-          >
-            重新加载插件
-          </Button>
-        </Group>
-      }
-    >
-      <div className={styles.cardBody}>
-        <Stack gap="sm">
-          <Group align="flex-end" gap="xs" wrap="nowrap">
-            <TextInput
-              label="插件索引地址"
-              description="填 http:// 或 https:// 地址，指向官方插件仓库的 index.json；留空不检查更新"
-              placeholder="https://.../index.json"
-              value={indexInput}
-              onChange={(event) => setIndexInput(event.currentTarget.value)}
-              disabled={settings.isPending || saveIndex.isPending}
-              style={{ flex: 1 }}
-            />
-            <Button
-              variant="default"
-              size="sm"
-              loading={saveIndex.isPending}
-              disabled={settings.isPending}
-              onClick={() => saveIndex.mutate(indexInput.trim())}
-            >
-              保存
-            </Button>
+          {tab === "installed" && (
             <Button
               variant="default"
               size="sm"
               leftSection={<IconRefresh size={15} />}
-              loading={updates.isFetching}
-              disabled={savedIndexUrl === "" || updates.isFetching}
-              onClick={checkUpdates}
+              loading={reload.isPending}
+              onClick={() => reload.mutate()}
             >
-              检查更新
+              重新加载插件
             </Button>
-          </Group>
-          {settings.isSuccess && savedIndexUrl === "" && (
-            <Text size="xs" c="var(--mo-dim)">
-              保存索引地址后，这里会显示已安装插件有没有新版本。
-            </Text>
           )}
-          {updates.isError && (
-            <Alert color="red" title="检查更新失败">
-              {updates.error.message}
+        </Group>
+      </div>
+
+      <div className={styles.pluginTabs} role="tablist" aria-label="插件">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "installed"}
+          className={styles.pluginTab}
+          onClick={() => setTab("installed")}
+        >
+          已安装
+          <span className={styles.pluginTabCount}>{installedCount}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "store"}
+          className={styles.pluginTab}
+          onClick={() => setTab("store")}
+        >
+          插件商店
+          <span className={styles.pluginTabCount}>{storeCount}</span>
+        </button>
+      </div>
+
+      {tab === "installed" && (
+        <>
+          {plugins.isError && (
+            <Alert color="red" title="读不到插件">
+              {plugins.error.message}
             </Alert>
           )}
-          {updates.data?.warning !== null && updates.data?.warning !== undefined && (
-            <Alert color="yellow">{updates.data.warning}</Alert>
-          )}
-          {updates.isSuccess && savedIndexUrl !== "" && updateList.length === 0 && (
+          {plugins.isPending && (
             <Text size="sm" c="var(--mo-dim)">
-              已安装的插件都是最新版本。
+              正在读取插件…
             </Text>
           )}
-          {updateList.map((entry) => (
-            <div key={entry.id} className={styles.listRowCol}>
-              <Group justify="space-between" align="flex-start" gap="sm" wrap="nowrap">
-                <Stack gap={2}>
-                  <Group gap="xs" wrap="wrap">
-                    <Text fw={600} size="sm">
-                      {entry.name}
-                    </Text>
-                    {entry.official && <Pill tone="accent">官方</Pill>}
-                    <Text size="xs" c="var(--mo-muted)">
-                      <span className="mo-mono">{entry.installed_version ?? "未安装"}</span> →{" "}
-                      <span className="mo-mono">{entry.version}</span>
-                    </Text>
-                  </Group>
-                  {entry.summary !== "" && (
-                    <Text size="xs" c="var(--mo-muted)">
-                      {entry.summary}
-                    </Text>
-                  )}
-                  {entry.changelog !== "" && (
-                    <Text size="xs">更新说明：{entry.changelog}</Text>
-                  )}
-                  {!entry.compatible && entry.reason !== null && (
-                    <Text size="xs" c="red">
-                      {entry.reason}
-                    </Text>
-                  )}
-                </Stack>
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={!entry.compatible}
-                  loading={updatePreview.isPending && updatePreview.variables === entry.id}
-                  onClick={() => updatePreview.mutate(entry.id)}
-                >
-                  更新
-                </Button>
-              </Group>
+          {plugins.isSuccess && rootPlugins.length === 0 && (
+            <div className={`${styles.card} ${styles.emptyCard}`}>
+              <div className={styles.emptyIcon}>
+                <IconPlugin size={20} />
+              </div>
+              <h3>还没有安装插件</h3>
+              <p>从插件商店选择需要的插件安装。</p>
+              <Button onClick={() => setTab("store")}>去插件商店</Button>
             </div>
-          ))}
-        </Stack>
-      </div>
-      {plugins.isError && (
-        <div className={styles.cardBody}>
-          <Alert color="red" title="读不到插件">
-            {plugins.error.message}
-          </Alert>
-        </div>
-      )}
-      {plugins.isPending && (
-        <div className={styles.cardBody}>
-          <Text size="sm" c="var(--mo-dim)">
-            正在读取插件…
-          </Text>
-        </div>
-      )}
-      {plugins.isSuccess && plugins.data.length === 0 && (
-        <div className={styles.cardBody}>
-          <Text size="sm" c="var(--mo-dim)">
-            还没有插件。
-          </Text>
-        </div>
-      )}
-      {plugins.data
-        ?.filter((plugin) => plugin.parent === null)
-        .map((plugin) => {
-          const children = (plugins.data ?? []).filter((item) => item.parent === plugin.id);
-          return (
-            <div key={plugin.id} className={styles.listRowCol}>
-              <PluginRow
-                plugin={plugin}
-                typeName={typeName}
-                toggle={toggle}
-                onUninstall={setRemoving}
-              />
-              {children.length > 0 && (
-                <div className={styles.childSources}>
-                  {children.map((child) => (
+          )}
+          {plugins.isSuccess && rootPlugins.length > 0 && (
+            <div className={styles.card}>
+              {rootPlugins.map((plugin) => {
+                const children = (plugins.data ?? []).filter(
+                  (item) => item.parent === plugin.id,
+                );
+                return (
+                  <div key={plugin.id} className={styles.listRowCol}>
                     <PluginRow
-                      key={child.id}
-                      plugin={child}
+                      plugin={plugin}
                       typeName={typeName}
                       toggle={toggle}
-                      parentPlugin={plugin}
+                      onUninstall={setRemoving}
                     />
-                  ))}
-                </div>
-              )}
+                    {children.length > 0 && (
+                      <div className={styles.childSources}>
+                        {children.map((child) => (
+                          <PluginRow
+                            key={child.id}
+                            plugin={child}
+                            typeName={typeName}
+                            toggle={toggle}
+                            parentPlugin={plugin}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          );
-        })}
+          )}
+        </>
+      )}
+
+      {tab === "store" && (
+        <PluginStorePanel
+          store={store.data}
+          loading={store.isPending}
+          refreshing={store.isFetching || refreshStore.isPending}
+          storeError={storeError}
+          installedCount={installedCount}
+          previewingId={
+            previewFromStore.isPending ? (previewFromStore.variables?.entry.id ?? null) : null
+          }
+          onRefresh={() => refreshStore.mutate()}
+          onOpenSources={() => setSourcesOpen(true)}
+          onPreview={(entry, source) => previewFromStore.mutate({ entry, source })}
+        />
+      )}
+
+      <SourceManagerModal
+        opened={sourcesOpen}
+        onClose={() => setSourcesOpen(false)}
+        store={store.data}
+        loading={store.isPending}
+        onChanged={refreshStoreData}
+      />
+
       {preview !== null && (
-        <PluginImportModal preview={preview} title={previewTitle} onClose={() => setPreview(null)} />
+        <PluginImportModal
+          preview={preview}
+          title={previewTitle}
+          context={previewContext}
+          onClose={() => setPreview(null)}
+        />
       )}
       {removing !== null && (
         <UninstallModal id={removing.id} name={removing.name} onClose={() => setRemoving(null)} />
       )}
-    </SettingCard>
+    </div>
   );
 }
 
