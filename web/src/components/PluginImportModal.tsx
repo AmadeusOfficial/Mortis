@@ -29,6 +29,7 @@ function formatSize(bytes: number): string {
 
 function invalidatePluginQueries(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: ["plugins"] });
+  void queryClient.invalidateQueries({ queryKey: ["plugin-updates"] });
   void queryClient.invalidateQueries({ queryKey: ["data-types"] });
   void queryClient.invalidateQueries({ queryKey: ["libraries"] });
   void queryClient.invalidateQueries({ queryKey: ["source-orders"] });
@@ -38,9 +39,11 @@ function invalidatePluginQueries(queryClient: ReturnType<typeof useQueryClient>)
 // 勾选「我信任这个插件」之前不能确认；确认之后后端才会试运行插件代码。
 export function PluginImportModal({
   preview,
+  title = "导入插件",
   onClose,
 }: {
   preview: PackagePreview;
+  title?: string;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -66,7 +69,7 @@ export function PluginImportModal({
   const players = preview.players.map((player) => player.name);
 
   return (
-    <Modal opened onClose={install.isPending ? () => undefined : onClose} title="导入插件" size="xl">
+    <Modal opened onClose={install.isPending ? () => undefined : onClose} title={title} size="xl">
       <Stack gap="md">
         <Alert color="red" title="先读这个">
           {TRUST_WARNING}

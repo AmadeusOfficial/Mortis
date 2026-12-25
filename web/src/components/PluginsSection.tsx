@@ -29,11 +29,15 @@ import {
   enablePluginHook,
   fetchDataTypes,
   fetchPluginAccount,
+  fetchPluginUpdates,
   fetchPlugins,
+  fetchSettings,
   logoutPlugin,
   pluginLoginUrl,
+  previewPluginUpdate,
   providesAlone,
   reloadPlugins,
+  saveSettingsSection,
   updateHook,
   updatePlugin,
 } from "../api";
@@ -66,7 +70,7 @@ function settingsPath(plugin: PluginInfo, parentPlugin: PluginInfo | undefined):
 }
 
 const ORIGIN_LABELS: Record<PluginInfo["origin"], string> = {
-  builtin: "自带",
+  builtin: "插件目录",
   user: "数据目录",
 };
 
@@ -140,19 +144,70 @@ export function PluginsSection() {
   const toggle = useToggleMutation();
   const fileInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<PackagePreview | null>(null);
+  const [previewTitle, setPreviewTitle] = useState("导入插件");
   const [removing, setRemoving] = useState<PluginInfo | null>(null);
+  const settings = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
+  const savedIndexUrl = settings.data?.plugins.index_url ?? "";
+  const [indexInput, setIndexInput] = useState("");
+  useEffect(() => {
+    if (settings.data !== undefined) {
+      setIndexInput(settings.data.plugins.index_url);
+    }
+  }, [settings.data]);
+  const updates = useQuery({
+    queryKey: ["plugin-updates", savedIndexUrl],
+    queryFn: fetchPluginUpdates,
+    enabled: savedIndexUrl !== "",
+  });
+  const saveIndex = useMutation({
+    mutationFn: async (url: string) => {
+      if (settings.data === undefined) {
+        throw new Error("设置还没读完，请稍后再试");
+      }
+      return saveSettingsSection("plugins", {
+        disabled: settings.data.plugins.disabled,
+        index_url: url,
+      });
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["settings"], saved);
+      void queryClient.invalidateQueries({ queryKey: ["plugin-updates"] });
+      notifications.show({ color: "green", message: "插件索引地址已保存" });
+    },
+    onError: (error) => notifications.show({ color: "red", message: error.message }),
+  });
   // 上传只做静态检查，不执行插件代码；通过后弹出预览，由用户确认。
   const check = useMutation({
     mutationFn: checkPluginPackage,
-    onSuccess: setPreview,
+    onSuccess: (result) => {
+      setPreviewTitle("导入插件");
+      setPreview(result);
+    },
     onError: (error) =>
       notifications.show({ color: "red", title: "这个压缩包不能导入", message: error.message }),
   });
+  const updatePreview = useMutation({
+    mutationFn: previewPluginUpdate,
+    onSuccess: (result) => {
+      setPreviewTitle("更新插件");
+      setPreview(result);
+    },
+    onError: (error) =>
+      notifications.show({ color: "red", title: "暂时不能更新", message: error.message }),
+  });
+  const updateList = (updates.data?.plugins ?? []).filter((entry) => entry.update_available);
+  const checkUpdates = () => {
+    if (savedIndexUrl === "") {
+      notifications.show({ message: "请先填写并保存插件索引地址" });
+      return;
+    }
+    void updates.refetch();
+  };
 
   return (
     <SettingCard
       title="插件"
-      description="插件从自带的 plugins 目录和数据目录的 plugins 目录加载。停用后不参与识别和刮削，已有的条目保留。来源插件的设置在「来源」里，播放插件的设置在「播放」里。"
+      description="插件从数据目录的 plugins 目录和导入的 zip 加载。主程序不再自带业务插件；停用后不参与识别和刮削，已有的条目保留。来源插件的设置在「来源」里，播放插件的设置在「播放」里。"
       actions={
         <Group gap="xs">
           <input
@@ -188,6 +243,98 @@ export function PluginsSection() {
         </Group>
       }
     >
+      <div className={styles.cardBody}>
+        <Stack gap="sm">
+          <Group align="flex-end" gap="xs" wrap="nowrap">
+            <TextInput
+              label="插件索引地址"
+              description="填 http:// 或 https:// 地址，指向官方插件仓库的 index.json；留空不检查更新"
+              placeholder="https://.../index.json"
+              value={indexInput}
+              onChange={(event) => setIndexInput(event.currentTarget.value)}
+              disabled={settings.isPending || saveIndex.isPending}
+              style={{ flex: 1 }}
+            />
+            <Button
+              variant="default"
+              size="sm"
+              loading={saveIndex.isPending}
+              disabled={settings.isPending}
+              onClick={() => saveIndex.mutate(indexInput.trim())}
+            >
+              保存
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              leftSection={<IconRefresh size={15} />}
+              loading={updates.isFetching}
+              disabled={savedIndexUrl === "" || updates.isFetching}
+              onClick={checkUpdates}
+            >
+              检查更新
+            </Button>
+          </Group>
+          {settings.isSuccess && savedIndexUrl === "" && (
+            <Text size="xs" c="var(--mo-dim)">
+              保存索引地址后，这里会显示已安装插件有没有新版本。
+            </Text>
+          )}
+          {updates.isError && (
+            <Alert color="red" title="检查更新失败">
+              {updates.error.message}
+            </Alert>
+          )}
+          {updates.data?.warning !== null && updates.data?.warning !== undefined && (
+            <Alert color="yellow">{updates.data.warning}</Alert>
+          )}
+          {updates.isSuccess && savedIndexUrl !== "" && updateList.length === 0 && (
+            <Text size="sm" c="var(--mo-dim)">
+              已安装的插件都是最新版本。
+            </Text>
+          )}
+          {updateList.map((entry) => (
+            <div key={entry.id} className={styles.listRowCol}>
+              <Group justify="space-between" align="flex-start" gap="sm" wrap="nowrap">
+                <Stack gap={2}>
+                  <Group gap="xs" wrap="wrap">
+                    <Text fw={600} size="sm">
+                      {entry.name}
+                    </Text>
+                    {entry.official && <Pill tone="accent">官方</Pill>}
+                    <Text size="xs" c="var(--mo-muted)">
+                      <span className="mo-mono">{entry.installed_version ?? "未安装"}</span> →{" "}
+                      <span className="mo-mono">{entry.version}</span>
+                    </Text>
+                  </Group>
+                  {entry.summary !== "" && (
+                    <Text size="xs" c="var(--mo-muted)">
+                      {entry.summary}
+                    </Text>
+                  )}
+                  {entry.changelog !== "" && (
+                    <Text size="xs">更新说明：{entry.changelog}</Text>
+                  )}
+                  {!entry.compatible && entry.reason !== null && (
+                    <Text size="xs" c="red">
+                      {entry.reason}
+                    </Text>
+                  )}
+                </Stack>
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={!entry.compatible}
+                  loading={updatePreview.isPending && updatePreview.variables === entry.id}
+                  onClick={() => updatePreview.mutate(entry.id)}
+                >
+                  更新
+                </Button>
+              </Group>
+            </div>
+          ))}
+        </Stack>
+      </div>
       {plugins.isError && (
         <div className={styles.cardBody}>
           <Alert color="red" title="读不到插件">
@@ -237,7 +384,9 @@ export function PluginsSection() {
             </div>
           );
         })}
-      {preview !== null && <PluginImportModal preview={preview} onClose={() => setPreview(null)} />}
+      {preview !== null && (
+        <PluginImportModal preview={preview} title={previewTitle} onClose={() => setPreview(null)} />
+      )}
       {removing !== null && (
         <UninstallModal id={removing.id} name={removing.name} onClose={() => setRemoving(null)} />
       )}

@@ -207,7 +207,7 @@ export interface AppConfig {
   types: TypesConfig;
   // 每个来源或插件自己的设置，按插件 id 分节。
   sources: Record<string, Record<string, unknown>>;
-  plugins: { disabled: string[] };
+  plugins: { disabled: string[]; index_url: string };
   // 默认播放插件的 id；空字符串表示用第一个可用的。
   playback: { player: string; web_player: string; ffmpeg: string };
   ai: AiConfig;
@@ -221,7 +221,7 @@ export interface AiConfig {
 }
 
 // 这几节是通用的；每种数据类型的设置在 types 下，用 saveTypeSettings 存。
-export type SettingsSection = "network" | "files" | "tasks" | "playback" | "ai";
+export type SettingsSection = "network" | "files" | "tasks" | "plugins" | "playback" | "ai";
 
 export function isBuiltinSection(
   value: TypeSection,
@@ -296,6 +296,32 @@ export interface PluginHookState extends PluginHook {
   settings: Record<string, unknown> | null;
   secrets_schema: JsonSchema | null;
   secrets: Record<string, boolean> | null;
+}
+
+export interface PluginStoreEntry {
+  id: string;
+  name: string;
+  summary: string;
+  author: string;
+  version: string;
+  api_version: number;
+  min_mortis_version: string | null;
+  official: boolean;
+  changelog: string;
+  download_url: string;
+  installed: boolean;
+  installed_version: string | null;
+  update_available: boolean;
+  compatible: boolean;
+  reason: string | null;
+}
+
+export interface PluginUpdates {
+  index_url: string;
+  fetched_at: number | null;
+  from_cache: boolean;
+  warning: string | null;
+  plugins: PluginStoreEntry[];
 }
 
 export interface PluginInfo {
@@ -908,6 +934,9 @@ export const confirmPluginPackage = (token: string, trust: boolean) =>
   request<PackageInstalled>("POST", "/api/plugins/import/confirm", { token, trust });
 export const uninstallPlugin = (id: string) =>
   request<{ id: string; name: string }>("DELETE", `/api/plugins/${id}`);
+export const fetchPluginUpdates = () => request<PluginUpdates>("GET", "/api/plugins/updates");
+export const previewPluginUpdate = (id: string) =>
+  request<PackagePreview>("POST", `/api/plugins/updates/${encodeURIComponent(id)}/preview`);
 export const fetchPluginAccount = (id: string) =>
   request<PluginAccount>("GET", `/api/plugins/${id}/account`);
 export const logoutPlugin = (id: string) => request<PluginInfo>("DELETE", `/api/plugins/${id}/oauth`);
