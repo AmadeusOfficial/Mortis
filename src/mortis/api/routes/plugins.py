@@ -32,6 +32,18 @@ from mortis.plugins.oauth import OAuthStates, authorize_url, client_values, exch
 from mortis.plugins.packaging import PluginInstaller, Preview
 from mortis.plugins.registry import USER_FOLDER, PluginInfo
 from mortis.plugins.settings_form import form_schema, storable
+from mortis.plugins.store import (
+    StoreCheck,
+    check_entry,
+    compare_versions,
+    compat_problem,
+    download_to_upload,
+    load_index,
+    resolve_download,
+)
+from mortis.plugins.store import (
+    cache_path as store_cache_path,
+)
 from mortis.services import Services
 
 router = APIRouter(prefix="/api")
@@ -437,6 +449,121 @@ def list_plugins(services: ServicesDep, request: Request) -> list[PluginOut]:
 def reload_plugins(services: ServicesDep, request: Request) -> list[PluginOut]:
     _reload(services, request)
     return list_plugins(services, request)
+
+
+class PluginStoreEntryOut(BaseModel):
+    id: str
+    name: str
+    summary: str
+    author: str
+    version: str
+    api_version: int
+    min_mortis_version: str | None
+    official: bool
+    changelog: str
+    download_url: str
+    installed: bool
+    installed_version: str | None
+    update_available: bool
+    compatible: bool
+    reason: str | None
+
+
+class PluginUpdatesOut(BaseModel):
+    index_url: str
+    fetched_at: float | None
+    from_cache: bool
+    warning: str | None
+    plugins: list[PluginStoreEntryOut]
+
+
+def _entry_out(check: StoreCheck) -> PluginStoreEntryOut:
+    entry = check.entry
+    return PluginStoreEntryOut(
+        id=entry.id,
+        name=entry.name,
+        summary=entry.summary,
+        author=entry.author,
+        version=entry.version,
+        api_version=entry.api_version,
+        min_mortis_version=entry.min_mortis_version,
+        official=entry.official,
+        changelog=entry.changelog,
+        download_url=check.download_url,
+        installed=check.installed,
+        installed_version=check.installed_version,
+        update_available=check.update_available,
+        compatible=check.compatible,
+        reason=check.reason,
+    )
+
+
+@router.get("/plugins/updates", response_model=PluginUpdatesOut)
+def list_plugin_updates(services: ServicesDep, request: Request) -> PluginUpdatesOut:
+    """读用户配置的插件索引，列出条目并标出已安装插件有没有新版本。"""
+    url = services.config_store.load_config().plugins.index_url
+    if not url:
+        return PluginUpdatesOut(
+            index_url="",
+            fetched_at=None,
+            from_cache=False,
+            warning="还没有配置插件索引地址",
+            plugins=[],
+        )
+    with services.http_client() as client:
+        result = load_index(client, url, store_cache_path(services.data_dir))
+    entries = [
+        check_entry(
+            entry,
+            index_url=url,
+            installed_version=(
+                info.version
+                if (info := services.plugins.get(entry.id)) is not None
+                else None
+            ),
+        )
+        for entry in result.index.plugins
+    ]
+    return PluginUpdatesOut(
+        index_url=url,
+        fetched_at=result.fetched_at,
+        from_cache=result.from_cache,
+        warning=result.warning,
+        plugins=[_entry_out(check) for check in entries],
+    )
+
+
+@router.post("/plugins/updates/{plugin_id}/preview", response_model=PreviewOut)
+def preview_plugin_update(
+    plugin_id: str, services: ServicesDep, request: Request
+) -> PreviewOut:
+    """按索引下载已安装插件的新版本，校验 sha256 后交给导入预览；安装仍走 confirm 和信任确认。"""
+    url = services.config_store.load_config().plugins.index_url
+    if not url:
+        raise UserError("还没有配置插件索引地址", status_code=400)
+    info = services.plugins.get(plugin_id)
+    if info is None:
+        raise UserError("只能更新已经安装的插件", status_code=400)
+    with services.http_client() as client:
+        result = load_index(client, url, store_cache_path(services.data_dir))
+        entry = next((item for item in result.index.plugins if item.id == plugin_id), None)
+        if entry is None:
+            raise UserError("插件索引里没有这个插件", status_code=404)
+        if compare_versions(entry.version, info.version) <= 0:
+            raise UserError("已经是最新版本，没有可更新的内容", status_code=400)
+        problem = compat_problem(entry)
+        if problem is not None:
+            raise UserError(problem, status_code=400)
+        download_url = resolve_download(entry, url)
+        installer = _installer(services, request)
+        upload = installer.begin_upload()
+        download_to_upload(client, download_url, upload, entry.sha256)
+        preview = upload.finish()
+    if preview.id != entry.id:
+        raise UserError("插件包里的插件 id 和索引不一致，已拒绝安装")
+    if preview.version != entry.version:
+        raise UserError("插件包版本和索引不一致，已拒绝安装")
+    return _preview_out(preview)
 
 
 @router.put("/plugins/{plugin_id}", response_model=PluginOut)

@@ -223,6 +223,8 @@ ffmpeg = ""
 [plugins]
 # 停用的插件 id
 disabled = []
+# 官方插件仓库 index.json 地址（http:// 或 https://），留空不去检查更新
+index_url = ""
 
 [ai]
 # 智能体用的模型接口，OpenAI 兼容的 Chat Completions；key 写在 secrets.toml 的 [ai]

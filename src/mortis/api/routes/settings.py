@@ -13,6 +13,7 @@ from mortis.config.models import (
     MovieScrapeConfig,
     NetworkConfig,
     PlaybackConfig,
+    PluginsConfig,
     PluginTypeConfig,
     Secrets,
     TasksConfig,
@@ -69,6 +70,11 @@ def write_files(section: FilesConfig, store: ConfigStoreDep) -> AppConfig:
 @router.put("/settings/tasks", response_model=AppConfig)
 def write_tasks(section: TasksConfig, store: ConfigStoreDep) -> AppConfig:
     return store.save_section("tasks", section)
+
+
+@router.put("/settings/plugins", response_model=AppConfig)
+def write_plugins(section: PluginsConfig, store: ConfigStoreDep) -> AppConfig:
+    return store.save_section("plugins", section)
 
 
 @router.put("/settings/playback", response_model=AppConfig)

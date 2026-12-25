@@ -468,6 +468,18 @@ class PluginsConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     disabled: list[str] = []
+    index_url: str = ""
+    """官方插件仓库 index.json 的地址，空表示未配置。"""
+
+    @field_validator("index_url")
+    @classmethod
+    def _check_index_url(cls, value: str) -> str:
+        url = value.strip()
+        if url and not (url.startswith("http://") or url.startswith("https://")):
+            raise PydanticCustomError(
+                "index_url", "插件索引地址要以 http:// 或 https:// 开头"
+            )
+        return url
 
 
 class PlaybackConfig(BaseModel):
@@ -531,6 +543,7 @@ CONFIG_SECTIONS: dict[str, type[BaseModel]] = {
     "network": NetworkConfig,
     "files": FilesConfig,
     "tasks": TasksConfig,
+    "plugins": PluginsConfig,
     "playback": PlaybackConfig,
     "ai": AiConfig,
 }
