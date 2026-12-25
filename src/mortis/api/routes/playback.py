@@ -19,7 +19,7 @@ from mortis.playback import PlaybackSessions
 from mortis.playback import Session as PlaySession
 from mortis.playback.ffmpeg import ASS_SUBTITLE_CODECS, find_fallback_font, stream_fmp4_argv
 from mortis.plugin_api import PlayerError, PlayStarted
-from mortis.plugins.player import choose_web_player
+from mortis.playback.players import choose_web_player
 
 router = APIRouter(prefix="/api")
 
@@ -119,7 +119,7 @@ def play_web(
     body: WebPlayRequest | None = None,
 ) -> WebPlayOut | JSONResponse:
     item = get_item(session, item_id)
-    plugin, host = choose_web_player(services.plugins, services.launcher, services.config_store)
+    plugin, host = choose_web_player(services.extensions, services.launcher, services.config_store)
     videos = playable_videos(session, item)
     if not videos:
         raise UserError("这个条目没有视频文件", status_code=404)

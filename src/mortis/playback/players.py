@@ -11,7 +11,7 @@ from mortis.errors import UserError
 from mortis.plugin_api import PlayerError, PlayerPlugin
 from mortis.extensions.host import EXECUTABLES, plugin_settings
 from mortis.extensions.launch import Launcher
-from mortis.plugins.registry import PluginInfo, PluginRegistry
+from mortis.extensions.registry import ExtensionRegistry, ExtensionStatus
 
 logger = logging.getLogger("mortis.play")
 SWITCH_HINT = "，在设置的「播放」里换一个"
@@ -80,18 +80,18 @@ def opens(plugin: PlayerPlugin, file_kind: str) -> bool:
     return isinstance(kinds, tuple) and file_kind in kinds
 
 
-def _is_player(info: PluginInfo) -> bool:
+def _is_player(info: ExtensionStatus) -> bool:
     """这一条是不是播放插件。加载了的包条目只有简写的播放对象才算；没加载的看清单和粗读结果。"""
-    if info.package is not None:
-        return isinstance(info.plugin, PlayerPlugin)
+    if info.has_package:
+        return info.self_kind == "player"
     return "player" in info.capabilities
 
 
-def video_player_problem(registry: PluginRegistry, player_id: str) -> tuple[str, bool] | None:
+def video_player_problem(registry: ExtensionRegistry, player_id: str) -> tuple[str, bool] | None:
     """设置里选的视频播放插件为什么用不了；第二项为真表示该换一个插件，而不是去启用它。"""
     plugin = registry.player(player_id)
     if plugin is None:
-        info = registry.get(player_id)
+        info = registry.status(player_id)
         if info is None or not _is_player(info):
             return f"没有播放插件「{player_id}」", True
         if not info.enabled:
@@ -102,11 +102,11 @@ def video_player_problem(registry: PluginRegistry, player_id: str) -> tuple[str,
     return None
 
 
-def web_player_problem(registry: PluginRegistry, player_id: str) -> tuple[str, bool] | None:
+def web_player_problem(registry: ExtensionRegistry, player_id: str) -> tuple[str, bool] | None:
     """设置里选的网页播放插件为什么用不了；第二项为真表示该换一个插件。"""
     plugin = registry.player(player_id)
     if plugin is None:
-        info = registry.get(player_id)
+        info = registry.status(player_id)
         if info is None or not _is_player(info):
             return f"没有网页播放插件「{player_id}」", True
         if not info.enabled:
@@ -118,7 +118,7 @@ def web_player_problem(registry: PluginRegistry, player_id: str) -> tuple[str, b
 
 
 def choose_web_player(
-    registry: PluginRegistry, launcher: Launcher, store: ConfigStore
+    registry: ExtensionRegistry, launcher: Launcher, store: ConfigStore
 ) -> tuple[PlayerPlugin, PluginPlayerHost]:
     """网页播放用的插件。必须在设置里选，没有默认：没选时不显示网页播放。"""
     chosen = store.load_config().playback.web_player
@@ -137,7 +137,7 @@ def choose_web_player(
 
 
 def choose_player(
-    registry: PluginRegistry, launcher: Launcher, store: ConfigStore
+    registry: ExtensionRegistry, launcher: Launcher, store: ConfigStore
 ) -> tuple[PlayerPlugin, PluginPlayerHost]:
     """播放视频用的插件。设置里选了就用它；没选时用第一个可用的。选了但用不了时报原因，不换别的。"""
     chosen = store.load_config().playback.player
@@ -161,17 +161,17 @@ def choose_player(
     raise UserError("没有可用的播放插件", status_code=503)
 
 
-def _inactive_game_player(registry: PluginRegistry, data_type_id: str) -> str | None:
+def _inactive_game_player(registry: ExtensionRegistry, data_type_id: str) -> str | None:
     """这个类型自带的播放插件停用了或没加载时，告诉用户去哪里启用。
 
     停用的插件不 import，看不到它的 file_kinds，只能按它属于这个数据类型来认。
     """
-    for info in registry.all():
+    for info in registry.all_statuses():
         if "player" not in info.capabilities or info.active or info.parent != data_type_id:
             continue
         if info.error is not None:
             return f"{info.name}没有加载：{info.error}"
-        parent = registry.get(data_type_id)
+        parent = registry.status(data_type_id)
         if parent is not None and not parent.enabled:
             return f"{parent.name} 插件已停用，在插件管理里启用"
         return f"{info.name}已停用，在插件管理里启用"
@@ -179,7 +179,7 @@ def _inactive_game_player(registry: PluginRegistry, data_type_id: str) -> str | 
 
 
 def choose_game_player(
-    registry: PluginRegistry, launcher: Launcher, store: ConfigStore, data_type_id: str = ""
+    registry: ExtensionRegistry, launcher: Launcher, store: ConfigStore, data_type_id: str = ""
 ) -> tuple[PlayerPlugin, PluginPlayerHost]:
     """启动游戏用第一个可用的 game 插件；都用不了时报第一个的原因。"""
     first: tuple[PlayerPlugin, str] | None = None

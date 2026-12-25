@@ -24,7 +24,7 @@ from mortis.config.models import (
 from mortis.db.models import DataType
 from mortis.errors import UserError
 from mortis.net.http import build_client
-from mortis.plugins.player import video_player_problem, web_player_problem
+from mortis.playback.players import video_player_problem, web_player_problem
 from mortis.sources.tmdb.check import TmdbCheck, check_tmdb_key
 
 router = APIRouter(prefix="/api")
@@ -77,11 +77,11 @@ def write_playback(
 ) -> AppConfig:
     """留空表示自动选；选了的插件必须存在、已启用并且能播放视频。"""
     if section.player:
-        problem = video_player_problem(services.plugins, section.player)
+        problem = video_player_problem(services.extensions, section.player)
         if problem is not None:
             raise UserError(problem[0], status_code=400)
     if section.web_player:
-        problem = web_player_problem(services.plugins, section.web_player)
+        problem = web_player_problem(services.extensions, section.web_player)
         if problem is not None:
             raise UserError(problem[0], status_code=400)
     return store.save_section("playback", section)

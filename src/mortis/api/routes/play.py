@@ -14,7 +14,7 @@ from mortis.errors import UserError
 from mortis.hooks.dispatch import enqueue_events
 from mortis.items.matching import is_series
 from mortis.plugin_api import PlayerError, PlayerPlugin, PlayStarted
-from mortis.plugins.player import (
+from mortis.playback.players import (
     PluginPlayerHost,
     choose_game_player,
     choose_player,
@@ -179,7 +179,7 @@ def _play_item(
         target = found
     if not Path(target.path).is_file():
         raise UserError(f"文件不在了：{target.path}", status_code=404)
-    plugin, host = choose_player(services.plugins, services.launcher, services.config_store)
+    plugin, host = choose_player(services.extensions, services.launcher, services.config_store)
     _play(plugin, host, target.path)
     return PlayResult(
         player=plugin.id, player_name=plugin.name, file_id=target.id, path=target.path
@@ -282,7 +282,7 @@ def _launch_game(
     if not folder.is_dir():
         raise UserError(f"游戏文件夹不在了：{row.path}", status_code=404)
     store = services.config_store
-    plugin, host = choose_game_player(services.plugins, services.launcher, store, item.data_type_id)
+    plugin, host = choose_game_player(services.extensions, services.launcher, store, item.data_type_id)
 
     remembered = remembered_target(host, row.path)
     if request.target is not None:

@@ -39,6 +39,10 @@ class ExtensionStatus:
     error: str | None = None
     data_type: str | None = None
     parent: str | None = None
+    has_package: bool = False
+    """这一条是加载好的包条目（含简写，含带子项的包）；没加载的条目为假。"""
+    self_kind: str | None = None
+    """这一条自己的对象是什么扩展（data_type/source/player）；包条目或没加载时为空。"""
 
 
 class ExtensionRegistry(Protocol):

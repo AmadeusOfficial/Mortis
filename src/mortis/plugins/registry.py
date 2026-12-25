@@ -528,6 +528,16 @@ def _sort_key(info: PluginInfo) -> tuple[int, str]:
     return rank, info.id
 
 
+def _self_kind(plugin: object) -> str | None:
+    if isinstance(plugin, DataTypePlugin):
+        return "data_type"
+    if isinstance(plugin, SourcePlugin):
+        return "source"
+    if isinstance(plugin, PlayerPlugin):
+        return "player"
+    return None
+
+
 def _status_of(info: PluginInfo) -> ExtensionStatus:
     return ExtensionStatus(
         id=info.id,
@@ -538,6 +548,8 @@ def _status_of(info: PluginInfo) -> ExtensionStatus:
         error=info.error,
         data_type=info.data_type,
         parent=info.parent,
+        has_package=info.package is not None,
+        self_kind=_self_kind(info.plugin),
     )
 
 

@@ -29,7 +29,7 @@ from mortis.extensions.host import (
 )
 from mortis.plugins.oauth import OAuthStates, authorize_url, client_values, exchange_code
 from mortis.plugins.packaging import PluginInstaller, Preview
-from mortis.plugins.player import player_host, unavailable_reason
+from mortis.playback.players import player_host, unavailable_reason
 from mortis.plugins.registry import USER_FOLDER, PluginInfo
 from mortis.plugins.settings_form import form_schema, storable
 from mortis.services import Services
