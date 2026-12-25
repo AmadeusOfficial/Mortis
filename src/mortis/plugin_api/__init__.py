@@ -65,8 +65,6 @@ from typing import Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-# 字段目录的两个类型定义在宿主的 catalog 模块里；作者只从本模块引用。
-from mortis.catalog.spec import DataTypeSpec, FieldSpec
 from mortis.plugin_api.events import (
     AnyEvent,
     ArrangeFinished,
@@ -88,6 +86,9 @@ from mortis.plugin_api.hooks import (
     ItemView,
     TagResult,
 )
+
+# 字段目录的契约就在 SDK 里，和本模块一起发布，插件作者只从本模块引用。
+from mortis.plugin_api.spec import DataTypeSpec, FieldSpec
 
 __all__ = [
     "Account",
