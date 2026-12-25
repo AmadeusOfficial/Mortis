@@ -8,12 +8,12 @@ import pytest
 from pydantic import BaseModel
 
 from mortis.config.models import AppConfig
-from mortis.plugin_api import PlayerError, PlayerPlugin, StreamPlan
 from mortis.extensions import launch as launch_module
 from mortis.extensions.host import plugin_settings
 from mortis.extensions.launch import SystemLauncher
-from mortis.plugins.loader import import_plugin, read_manifest
 from mortis.playback.players import PluginPlayerHost
+from mortis.plugin_api import PlayerError, PlayerPlugin, StreamPlan
+from mortis.plugins.loader import import_plugin, read_manifest
 from mortis.plugins.registry import PluginRegistry
 from tests.fakes import FakeLauncher
 

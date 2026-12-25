@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
 from mortis.db.models import Item, ItemTag, Tag, TypeField
+from mortis.extensions.host import plugin_secrets, plugin_settings
 from mortis.hooks.dispatch import HOOK_TASK
 from mortis.hooks.netguard import Resolver, fetch_json
 from mortis.items import tags as tag_service
@@ -33,7 +34,6 @@ from mortis.plugin_api.hooks import (
     TagResult,
     require_tag_permission,
 )
-from mortis.extensions.host import plugin_secrets, plugin_settings
 from mortis.tasks.base import TaskCancelled, TaskContext, TaskError, TaskResult
 
 __all__ = ["HOOK_TASK", "HookHostImpl", "build_view", "handle_hook"]

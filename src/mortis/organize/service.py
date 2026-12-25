@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from mortis.config.models import PluginTypeConfig
 from mortis.config.types import type_config
 from mortis.db.models import DataType, Item, ItemExternalId, ItemSourceRecord, Library
+from mortis.extensions.host import open_host
+from mortis.extensions.matching import SourceMatch, best_hit
 from mortis.hooks.dispatch import hook_followups
 from mortis.items.identity import (
     ExternalRef,
@@ -20,8 +22,6 @@ from mortis.organize.names import ParsedName
 from mortis.organize.scan import scan_folders, scan_paths, scan_shows
 from mortis.plugin_api import SourceError, SourcePlugin
 from mortis.plugin_api.events import Event, ItemCreated, ScanFinished
-from mortis.extensions.host import open_host
-from mortis.extensions.matching import SourceMatch, best_hit
 from mortis.scrape.apply import field_orders
 from mortis.sources.tmdb.client import TmdbAuthError, TmdbError, open_tmdb
 from mortis.sources.tmdb.search import find_best

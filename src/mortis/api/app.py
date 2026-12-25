@@ -36,10 +36,10 @@ from mortis.config.store import ConfigError, ConfigStore
 from mortis.db.engine import create_db_engine, make_session_factory
 from mortis.db.migrate import upgrade_database
 from mortis.errors import UserError
+from mortis.extensions.launch import Launcher, SystemLauncher
 from mortis.files.trash import SystemTrash, Trash
 from mortis.organize import watch
 from mortis.playback import PlaybackSessions
-from mortis.extensions.launch import Launcher, SystemLauncher
 from mortis.plugins.registry import PluginRegistry, plugin_folders
 from mortis.services import Services
 from mortis.settings import Settings

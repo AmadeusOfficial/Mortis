@@ -58,6 +58,7 @@
 - 界面和给用户看的文案用中文。
 - 不新增说明文档，除非用户明确要求。实现细节写进代码和测试，不另写 README。
 - 优先级：刮削，然后插件，智能体是额外内容。刮削和插件接口稳定之前不扩展智能体。
+- 核心业务（刮削、整理、条目、播放、输出、任务和普通接口路由）只依赖接口：`mortis.plugin_api` 给接口和数据模型，`mortis.extensions` 给注册表接口和宿主能力，扩展实现经 `services.extensions` 访问；不 import `mortis.plugins` 加载器。由 `tests/test_architecture.py` 检查。
 - 刮削设置以 `docs-internal/` 下的《刮削设置》为准。不要少做一个 TMM 已有的刮削、图片、字幕、预告片、重命名或 NFO 选项。默认值和本机 TMM 现在的设置一致。不要把密钥、口令从本机 TMM 或 Amane 配置抄进仓库。
 - 设置和 key 分两个文件，都不进 git。
 - 后端 FastAPI，前端 React，由同一个进程提供。

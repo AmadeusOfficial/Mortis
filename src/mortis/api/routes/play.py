@@ -13,7 +13,6 @@ from mortis.db.models import Item, MediaFile
 from mortis.errors import UserError
 from mortis.hooks.dispatch import enqueue_events
 from mortis.items.matching import is_series
-from mortis.plugin_api import PlayerError, PlayerPlugin, PlayStarted
 from mortis.playback.players import (
     PluginPlayerHost,
     choose_game_player,
@@ -21,6 +20,7 @@ from mortis.playback.players import (
     remember_target,
     remembered_target,
 )
+from mortis.plugin_api import PlayerError, PlayerPlugin, PlayStarted
 from mortis.services import Services
 
 router = APIRouter(prefix="/api")
@@ -282,7 +282,9 @@ def _launch_game(
     if not folder.is_dir():
         raise UserError(f"游戏文件夹不在了：{row.path}", status_code=404)
     store = services.config_store
-    plugin, host = choose_game_player(services.extensions, services.launcher, store, item.data_type_id)
+    plugin, host = choose_game_player(
+        services.extensions, services.launcher, store, item.data_type_id
+    )
 
     remembered = remembered_target(host, row.path)
     if request.target is not None:

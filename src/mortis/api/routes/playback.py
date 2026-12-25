@@ -18,8 +18,8 @@ from mortis.hooks.dispatch import enqueue_events
 from mortis.playback import PlaybackSessions
 from mortis.playback import Session as PlaySession
 from mortis.playback.ffmpeg import ASS_SUBTITLE_CODECS, find_fallback_font, stream_fmp4_argv
-from mortis.plugin_api import PlayerError, PlayStarted
 from mortis.playback.players import choose_web_player
+from mortis.plugin_api import PlayerError, PlayStarted
 
 router = APIRouter(prefix="/api")
 

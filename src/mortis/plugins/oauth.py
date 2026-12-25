@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from mortis.plugin_api import SourceError, SourcePlugin
 from mortis.extensions.host import PluginHost, save_tokens
+from mortis.plugin_api import SourceError, SourcePlugin
 
 STATE_SECONDS = 600
 

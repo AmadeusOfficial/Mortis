@@ -8,10 +8,10 @@ from typing import Any
 from mortis.config.models import AppConfig
 from mortis.config.store import ConfigStore
 from mortis.errors import UserError
-from mortis.plugin_api import PlayerError, PlayerPlugin
 from mortis.extensions.host import EXECUTABLES, plugin_settings
 from mortis.extensions.launch import Launcher
 from mortis.extensions.registry import ExtensionRegistry, ExtensionStatus
+from mortis.plugin_api import PlayerError, PlayerPlugin
 
 logger = logging.getLogger("mortis.play")
 SWITCH_HINT = "，在设置的「播放」里换一个"

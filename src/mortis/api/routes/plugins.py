@@ -11,14 +11,6 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from mortis.api.deps import ServicesDep
 from mortis.config.models import validation_problems
 from mortis.errors import UserError
-from mortis.plugin_api import (
-    Account,
-    HookPlugin,
-    PlayerPlugin,
-    SourceAuthError,
-    SourceError,
-    SourcePlugin,
-)
 from mortis.extensions.host import (
     EXECUTABLES,
     HasSecrets,
@@ -27,9 +19,17 @@ from mortis.extensions.host import (
     plugin_secrets,
     plugin_settings,
 )
+from mortis.playback.players import player_host, unavailable_reason
+from mortis.plugin_api import (
+    Account,
+    HookPlugin,
+    PlayerPlugin,
+    SourceAuthError,
+    SourceError,
+    SourcePlugin,
+)
 from mortis.plugins.oauth import OAuthStates, authorize_url, client_values, exchange_code
 from mortis.plugins.packaging import PluginInstaller, Preview
-from mortis.playback.players import player_host, unavailable_reason
 from mortis.plugins.registry import USER_FOLDER, PluginInfo
 from mortis.plugins.settings_form import form_schema, storable
 from mortis.services import Services

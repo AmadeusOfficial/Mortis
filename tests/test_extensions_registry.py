@@ -63,6 +63,8 @@ def test_status_and_all_statuses_follow_enabled_state(tmp_path: Path) -> None:
         error=None,
         data_type=None,
         parent=None,
+        has_package=True,
+        self_kind="data_type",
     )
     assert registry.all_statuses() == [status]
 
