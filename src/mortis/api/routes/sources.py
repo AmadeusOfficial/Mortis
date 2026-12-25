@@ -54,7 +54,7 @@ def list_sources(services: ServicesDep, data_type: str = Query(min_length=1)) ->
     ]
     return builtin + [
         SourceOut(id=plugin.id, name=plugin.name, data_type=plugin.data_type)
-        for plugin in services.plugins.sources(data_type)
+        for plugin in services.extensions.sources(data_type)
     ]
 
 
@@ -228,7 +228,7 @@ def search_plugin(services: Services, plugin: SourcePlugin, query: str) -> list[
 def search_source(
     source_id: str, services: ServicesDep, query: str = Query(min_length=1, max_length=200)
 ) -> list[HitOut]:
-    plugin = services.plugins.source(source_id)
+    plugin = services.extensions.source(source_id)
     if plugin is None:
         raise UserError("来源插件不存在或没有启用", status_code=404)
     hits = search_plugin(services, plugin, query)

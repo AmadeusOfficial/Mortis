@@ -224,7 +224,7 @@ class TaskRunner:
         """发布 task.failed。钩子任务和静默任务（钩子写标签引起的整理）失败不发布，防止循环。"""
         if task_type == HOOK_TASK or payload.get("silent"):
             return
-        if not self.services.plugins.hooks():
+        if not self.services.extensions.hooks():
             return
         try:
             with self.session_factory() as session:

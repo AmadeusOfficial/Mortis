@@ -107,7 +107,7 @@ def _search_tmdb(
 def _search_sources(
     ctx: ToolContext, data_type: DataType, query: str, year: int | None
 ) -> tuple[list[Result], list[str]]:
-    plugins = ctx.services.plugins.sources(data_type.id)
+    plugins = ctx.services.extensions.sources(data_type.id)
     if not plugins:
         raise ItemError(f"{data_type.name}没有启用的来源插件")
     found: list[Result] = []

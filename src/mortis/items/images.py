@@ -116,7 +116,7 @@ def _candidates(
     if is_builtin_type(data_type_id):
         names = {source.id: source.name for source in builtin_sources(data_type_id)}
         return _builtin_candidates(services, session, item), builtin_ids(data_type_id), names
-    plugins = services.plugins.sources(data_type_id)
+    plugins = services.extensions.sources(data_type_id)
     names = {plugin.id: plugin.name for plugin in plugins}
     found: dict[str, Mapping[str, Any]] = {}
     if item.kind == "work":

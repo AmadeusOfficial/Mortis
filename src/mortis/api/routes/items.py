@@ -1100,7 +1100,7 @@ def _external_id(value: str | None) -> str:
 
 
 def _source_of(services: Services, data_type_id: str, source_id: str) -> SourcePlugin:
-    plugin = services.plugins.source(source_id)
+    plugin = services.extensions.source(source_id)
     if plugin is None or plugin.data_type != data_type_id:
         raise ItemError("这个来源插件不存在、没有启用，或不属于这种数据类型")
     return plugin

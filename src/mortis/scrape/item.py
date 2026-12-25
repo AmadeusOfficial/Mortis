@@ -163,7 +163,7 @@ def scrape_item(ctx: TaskContext, item_id: int, *, force: bool) -> dict[str, Any
         titles = [title for title in (item.title, item.original_title) if title]
         year = _year(item.release_date)
 
-    sources = services.plugins.sources(data_type_id)
+    sources = services.extensions.sources(data_type_id)
     if not sources:
         raise TaskError(f"数据类型 {data_type_id} 没有启用的来源插件")
     people_keys = {f.field_key for f in fields if f.value_type == "people"}

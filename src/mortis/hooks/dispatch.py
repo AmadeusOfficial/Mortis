@@ -48,7 +48,7 @@ def _queued(session: Session) -> int:
 def _payloads(services: Services, events: Iterable[Event], room: int) -> list[dict[str, Any]]:
     payloads: list[dict[str, Any]] = []
     for event in events:
-        for subscriber in services.plugins.subscribers(str(event.type), event.data_type):
+        for subscriber in services.extensions.subscribers(str(event.type), event.data_type):
             if len(payloads) >= room:
                 _LOG.warning("钩子队列已满（%s 个），丢弃事件 %s", QUEUE_LIMIT, event.type)
                 return payloads
@@ -58,7 +58,7 @@ def _payloads(services: Services, events: Iterable[Event], room: int) -> list[di
 
 def hook_followups(ctx: TaskContext, *events: Event) -> list[Followup]:
     """这些事件要排的钩子任务，交给 TaskResult.followups。没有订阅者时返回空列表。"""
-    if not events or not ctx.services.plugins.hooks():
+    if not events or not ctx.services.extensions.hooks():
         return []
     with ctx.session_factory() as session:
         room = max(0, QUEUE_LIMIT - _queued(session))
@@ -75,7 +75,7 @@ def enqueue_events(
     parent: Task | None = None,
 ) -> int:
     """直接入队并提交。返回排了几个任务。钩子的事不应该影响调用方，所以只记日志不抛错。"""
-    if not events or not services.plugins.hooks():
+    if not events or not services.extensions.hooks():
         return 0
     try:
         payloads = _payloads(services, events, max(0, QUEUE_LIMIT - _queued(session)))

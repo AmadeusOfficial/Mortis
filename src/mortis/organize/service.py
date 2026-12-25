@@ -252,7 +252,7 @@ def organize_plugin_library(
     session.commit()
     ctx.log(f"找到 {len(scanned.movies)} 个，新增 {report.added} 个，移除 {report.removed} 个")
 
-    plugins = services.plugins.sources(data_type.id)
+    plugins = services.extensions.sources(data_type.id)
     order = field_orders(session, data_type.id, [plugin.id for plugin in plugins])[""]
     sources = sorted(plugins, key=lambda plugin: order.index(plugin.id))
     pending = [group for group in report.groups if group.item_id is None]

@@ -74,7 +74,7 @@ def _source_refs(services: ServicesDep, data_type_id: str) -> list[SourceRef]:
     if not is_builtin_type(data_type_id):
         return [
             SourceRef(id=plugin.id, name=plugin.name)
-            for plugin in services.plugins.sources(data_type_id)
+            for plugin in services.extensions.sources(data_type_id)
         ]
     return [
         SourceRef(id=source.id, name=source.name, available=reason is None, reason=reason)
@@ -174,8 +174,14 @@ def reset_source_orders(
     if row.plugin_id is None:
         defaults = default_orders(row.id)
     else:
-        info = services.plugins.get(row.plugin_id)
-        plugin = info.plugin if info is not None else None
+        plugin = next(
+            (
+                candidate
+                for plugin_id, candidate in services.extensions.data_types()
+                if plugin_id == row.plugin_id
+            ),
+            None,
+        )
         defaults = getattr(plugin, "default_orders", None)
         if defaults is None:
             raise UserError("数据类型插件没有启用，取不到默认顺序")
