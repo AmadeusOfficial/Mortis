@@ -372,6 +372,13 @@ def _work_developers(session: Session, work_ids: list[int]) -> tuple[
     return by_work, fallback
 
 
+def _ordered_tokens(counter: Counter[str]) -> list[str]:
+    """按出现次数排序；次数相同时优先非拉丁写法（通常是原名），再按字面排序。"""
+    return sorted(
+        counter, key=lambda token: (-counter[token], token.isascii(), token.casefold(), token)
+    )
+
+
 def build_index(session: Session, data_dir: Path) -> CompanyIndex:
     brand_types = list(
         session.scalars(
@@ -524,11 +531,12 @@ def build_index(session: Session, data_dir: Path) -> CompanyIndex:
             counter.update(display.get(key, {}))
         works = _sort_works([by_item[work_id] for work_id in work_ids if work_id in by_item])
         profile = profiles.get(profile_id) if profile_id else None
+        ordered_tokens = _ordered_tokens(counter)
         if profile is not None:
             name = profile["name"]
             aliases = list(profile["aliases"])
             known = {normalize_key(alias): alias for alias in aliases}
-            for token in counter:
+            for token in ordered_tokens:
                 key = normalize_key(token)
                 if key and key != normalize_key(name) and key not in known:
                     known[key] = token
@@ -536,10 +544,10 @@ def build_index(session: Session, data_dir: Path) -> CompanyIndex:
             website = profile["website"] or _derive_website(works)
             logo_url = profile["logo_url"]
         else:
-            name = counter.most_common(1)[0][0] if counter else root
+            name = ordered_tokens[0] if ordered_tokens else root
             aliases = []
             seen_keys = {normalize_key(name)}
-            for token, _count in counter.most_common():
+            for token in ordered_tokens[1:]:
                 key = normalize_key(token)
                 if key not in seen_keys:
                     seen_keys.add(key)
