@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from mortis.catalog.install import BUILTIN_TYPES, InvalidDataType, install_data_type
 from mortis.catalog.spec import validate_data_type
 from mortis.db.models import DataType, SourceOrder
+from mortis.extensions.registry import ExtensionStatus, Subscriber
 from mortis.plugin_api import (
     DataTypePlugin,
     HookPlugin,
@@ -93,15 +94,6 @@ class PluginInfo:
 
     def provides(self, capability: Capability) -> bool:
         return capability in self.capabilities
-
-
-@dataclass(frozen=True)
-class Subscriber:
-    """订阅了某个事件的钩子：所在包 id、钩子对象、清单里的声明（事件、数据类型、权限）。"""
-
-    plugin_id: str
-    hook: HookPlugin
-    entry: ManifestHook
 
 
 FILE_KINDS = frozenset({"video", "game"})
@@ -536,6 +528,19 @@ def _sort_key(info: PluginInfo) -> tuple[int, str]:
     return rank, info.id
 
 
+def _status_of(info: PluginInfo) -> ExtensionStatus:
+    return ExtensionStatus(
+        id=info.id,
+        name=info.name,
+        enabled=info.enabled,
+        active=info.active,
+        capabilities=info.capabilities,
+        error=info.error,
+        data_type=info.data_type,
+        parent=info.parent,
+    )
+
+
 class PluginRegistry:
     def __init__(self, folders: Iterable[tuple[Path, Origin]] = ()) -> None:
         self.folders = list(folders)
@@ -614,6 +619,13 @@ class PluginRegistry:
     def all(self) -> list[PluginInfo]:
         with self._guard:
             return sorted(self._plugins.values(), key=_sort_key)
+
+    def status(self, extension_id: str) -> ExtensionStatus | None:
+        info = self.get(extension_id)
+        return _status_of(info) if info is not None else None
+
+    def all_statuses(self) -> list[ExtensionStatus]:
+        return [_status_of(info) for info in self.all()]
 
     def hook_disabled(self, hook_id: str) -> bool:
         """钩子单独被停用：设置文件的 `[plugins] disabled` 里有它，或者运行中熔断了。"""

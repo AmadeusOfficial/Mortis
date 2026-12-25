@@ -7,9 +7,10 @@ from pathlib import Path
 import httpx2 as httpx
 
 from mortis.config.store import ConfigStore
+from mortis.extensions.launch import Launcher, SystemLauncher
+from mortis.extensions.registry import ExtensionRegistry
 from mortis.files.trash import SystemTrash, Trash
 from mortis.net.http import build_client
-from mortis.extensions.launch import Launcher, SystemLauncher
 from mortis.plugins.registry import PluginRegistry
 
 
@@ -39,6 +40,11 @@ class Services:
     plugins: PluginRegistry = field(default_factory=PluginRegistry)
     launcher: Launcher = field(default_factory=SystemLauncher)
     trash: Trash = field(default_factory=SystemTrash)
+
+    @property
+    def extensions(self) -> ExtensionRegistry:
+        """业务代码查扩展只用这个接口；`plugins` 留给插件管理和组装入口。"""
+        return self.plugins
 
     def http_client(self) -> httpx.Client:
         return build_client(
