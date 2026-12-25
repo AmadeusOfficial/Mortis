@@ -12,6 +12,8 @@ internal sealed class UpdateException(string message) : Exception(message);
 
 internal sealed record Release(Version Version, string PageUrl, string ZipName, string ZipUrl, string SumsUrl);
 
+internal sealed record LatestRelease(Release Release, UpdateRoute Route);
+
 internal static class Updater
 {
     private const string LatestPage = "https://github.com/AmadeusOfficial/Mortis/releases/latest";
@@ -30,16 +32,17 @@ internal static class Updater
 
     private static string UpdateDir => Path.Combine(DesktopSettings.AppRoot, "update");
 
-    /// 按顺序用这几个客户端试，前一个连不上或被拒绝就换下一个（比如先走系统代理，再直连）。
+    /// 按顺序用这几个客户端试，前一个连不上或被拒绝就换下一个（配置代理 → 系统代理 → 直连）。
     /// 还没发布过版本时返回 null。客户端不要自动跟随跳转。
-    internal static async Task<Release?> FetchLatest(params HttpClient[] clients)
+    internal static async Task<LatestRelease?> FetchLatest(IReadOnlyList<(HttpClient Client, UpdateRoute Route)> clients)
     {
         Exception? last = null;
-        foreach (var web in clients)
+        foreach (var (web, route) in clients)
         {
             try
             {
-                return await FetchLatestWith(web);
+                var release = await FetchLatestWith(web);
+                return release is null ? null : new LatestRelease(release, route);
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UpdateException)
             {

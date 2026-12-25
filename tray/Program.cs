@@ -91,9 +91,6 @@ internal sealed class App
     private readonly ConcurrentQueue<Action> _ui = new();
     private readonly AutoResetEvent _wake = new(false);
     private readonly HttpClient _local = new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
-    private readonly HttpClient _web = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10) };
-    private readonly HttpClient _webDirect = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
-    private readonly HttpClient _download = new() { Timeout = TimeSpan.FromMinutes(15) };
     private readonly Version _version;
     private readonly bool _afterUpdate;
     private readonly bool _settingsCreated;
@@ -128,9 +125,6 @@ internal sealed class App
         _afterUpdate = afterUpdate;
         _settingsCreated = DesktopSettings.CreateIfMissing();
         _config = DesktopSettings.Load();
-        _web.DefaultRequestHeaders.UserAgent.ParseAdd($"Mortis/{VersionText}");
-        _webDirect.DefaultRequestHeaders.UserAgent.ParseAdd($"Mortis/{VersionText}");
-        _download.DefaultRequestHeaders.UserAgent.ParseAdd($"Mortis/{VersionText}");
     }
 
     private string VersionText => _version.ToString(3);
@@ -864,12 +858,21 @@ internal sealed class App
         }
 
         var current = _version;
+        var dataDir = _config.DataDir;
         _ = Task.Run(async () =>
         {
-            Release? release;
+            Release? release = null;
+            var settings = NetworkSettings.Load(dataDir);
+            var route = UpdateRoute.Direct;
             try
             {
-                release = await Updater.FetchLatest(_web, _webDirect);
+                using var clients = new UpdateCheckClients(settings, $"Mortis/{VersionText}", TimeSpan.FromSeconds(10));
+                var latest = await Updater.FetchLatest(clients.Entries);
+                if (latest is not null)
+                {
+                    release = latest.Release;
+                    route = latest.Route;
+                }
             }
             catch (Exception ex)
             {
@@ -893,11 +896,11 @@ internal sealed class App
                 return;
             }
 
-            OnUi(() => OfferUpdate(release));
+            OnUi(() => OfferUpdate(release, settings, route));
         });
     }
 
-    private void OfferUpdate(Release release)
+    private void OfferUpdate(Release release, NetworkSettings settings, UpdateRoute route)
     {
         if (_updating)
         {
@@ -936,8 +939,27 @@ internal sealed class App
         {
             try
             {
-                var root = await Updater.Prepare(_download, release);
-                OnUi(() => ApplyUpdate(root));
+                Exception? last = null;
+                foreach (var candidate in settings.FallbackRoutes(route))
+                {
+                    try
+                    {
+                        using var download = settings.CreateClient(
+                            candidate,
+                            TimeSpan.FromMinutes(15),
+                            allowAutoRedirect: true,
+                            $"Mortis/{VersionText}");
+                        var root = await Updater.Prepare(download, release);
+                        OnUi(() => ApplyUpdate(root));
+                        return;
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UpdateException)
+                    {
+                        last = ex;
+                    }
+                }
+
+                throw last ?? new UpdateException("下载失败，请稍后再试。");
             }
             catch (Exception ex)
             {
@@ -1033,9 +1055,6 @@ internal sealed class App
         }
 
         _local.Dispose();
-        _web.Dispose();
-        _webDirect.Dispose();
-        _download.Dispose();
         GC.KeepAlive(_wndProc);
     }
 
