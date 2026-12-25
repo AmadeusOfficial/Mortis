@@ -18,8 +18,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mortis.catalog.install import BUILTIN_TYPES, InvalidDataType, install_data_type
+from mortis.catalog.orders import seed_orders
 from mortis.catalog.spec import validate_data_type
-from mortis.db.models import DataType, SourceOrder
+from mortis.db.models import DataType
 from mortis.extensions.registry import ExtensionStatus, Subscriber
 from mortis.plugin_api import (
     DataTypePlugin,
@@ -748,28 +749,3 @@ def plugin_folders(settings: Settings) -> list[tuple[Path, Origin]]:
         folders.append((settings.plugins_dir, "builtin"))
     folders.append((settings.data_dir / USER_FOLDER, "user"))
     return folders
-
-
-def seed_orders(session: Session, data_type_id: str, orders: dict[str, list[str]]) -> None:
-    """只补还没有行的字段。字段行没列出的整体来源记为排除，表示这个字段只用列出的来源。"""
-    existing = set(
-        session.scalars(
-            select(SourceOrder.field_key).where(SourceOrder.data_type_id == data_type_id)
-        )
-    )
-    whole = orders.get("", [])
-    for field_key, sources in orders.items():
-        if field_key in existing:
-            continue
-        excluded = [] if field_key == "" else [s for s in whole if s not in sources]
-        for position, source in enumerate([*sources, *excluded]):
-            session.add(
-                SourceOrder(
-                    data_type_id=data_type_id,
-                    field_key=field_key,
-                    source=source,
-                    position=position,
-                    is_excluded=int(source in excluded),
-                )
-            )
-    session.flush()

@@ -11,9 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mortis.catalog.install import BUILTIN_TYPES
+from mortis.catalog.orders import seed_orders
 from mortis.config.models import AppConfig, MovieScrapeConfig, Secrets, TvScrapeConfig
 from mortis.db.models import SourceOrder
-from mortis.plugins.registry import seed_orders
 from mortis.services import Services
 from mortis.sources import fanart, imdb, ratings_rt, tvdb
 from mortis.sources.tmdb.client import open_tmdb

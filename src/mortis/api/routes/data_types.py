@@ -3,9 +3,9 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete, select
 
 from mortis.api.deps import ServicesDep, SessionDep
+from mortis.catalog.orders import seed_orders
 from mortis.db.models import DataType, SourceOrder, TypeField
 from mortis.errors import UserError
-from mortis.plugins.registry import seed_orders
 from mortis.sources.builtin import default_orders, is_builtin_type, source_status
 
 router = APIRouter(prefix="/api")
