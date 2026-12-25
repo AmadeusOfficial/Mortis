@@ -9,7 +9,7 @@ from mortis.plugin_api import PlayerPlugin
 from mortis.plugins.loader import PluginLoadError, read_manifest
 from mortis.plugins.registry import PluginRegistry
 from mortis.settings import Settings
-from tests.fakes import FakeLauncher
+from tests.fakes import FakeLauncher, write_system_player
 
 LOCAL = "http://127.0.0.1"
 
@@ -233,6 +233,7 @@ def test_bundled_player_clashing_with_other_plugin(tmp_path: Path) -> None:
 def test_api_lists_bundled_player_with_parent(tmp_path: Path) -> None:
     data = tmp_path / "data"
     _write_type(data / "plugins", "doujin", ["doujin_launcher"])
+    write_system_player(data / "plugins")
     app = create_app(Settings(data_dir=data), start_worker=False, launcher=FakeLauncher())
     with TestClient(app, base_url=LOCAL) as client:
         plugins = {plugin["id"]: plugin for plugin in client.get("/api/plugins").json()}

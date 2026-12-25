@@ -37,13 +37,12 @@ from mortis.settings import Settings
 from mortis.tasks import repo
 from mortis.tasks.base import TaskContext, TaskResult
 from mortis.tasks.runner import TaskRunner
-from tests.fakes import FakeLauncher, FakeTmdb, hit, load_fixture
+from tests.fakes import FakeLauncher, FakeTmdb, hit, load_fixture, write_system_player
 from tests.test_scrape_item import DATA_TYPE, SOURCE, FakeSites
 from tests.test_scrape_item import _write as write_plugin_dir
 
 LOCAL = "http://127.0.0.1"
 PUBLIC = "93.184.216.34"
-BUNDLED = Path(__file__).resolve().parents[1] / "plugins"
 
 PREAMBLE = """
 import json
@@ -164,10 +163,12 @@ def movie_app(
     root = tmp_path / "data" / "plugins"
     for plugin_id, hooks in plugins.items():
         write_hooks(root, plugin_id, hooks)
+    if bundled:
+        write_system_player(root)
     fake = movie_fake()
     transport = httpx.MockTransport(handler(fake) if handler else fake)
     app = create_app(
-        Settings(data_dir=tmp_path / "data", plugins_dir=BUNDLED if bundled else None),
+        Settings(data_dir=tmp_path / "data", plugins_dir=None),
         http_transport=transport,
         start_worker=False,
         launcher=launcher,

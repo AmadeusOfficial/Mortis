@@ -81,13 +81,13 @@ cd web; npm install; cd ..
 
 scripts\dev.ps1              # 后端 :8100（热重载）加前端开发服务器 :5174
 python -m pytest -q          # 测试
-python -m ruff check src tests plugins examples scripts
+python -m ruff check src tests scripts
 scripts\build_windows.ps1    # 打 Windows zip 和 SHA256SUMS
 ```
 
 技术栈：FastAPI · SQLAlchemy · SQLite · React + Mantine · .NET 托盘。开发约定见 [AGENTS.md](AGENTS.md)。
 
-想给莫提斯写来源、数据类型、播放插件或事件钩子，先读 [插件开发指南](docs/插件开发指南.md)；示例在 [`examples/plugins/`](examples/plugins/)，参考文档有 [插件规范](docs/插件规范.md)、[事件参考](docs/事件参考.md) 和 [打包与导入](docs/打包与导入.md)。
+主程序不内置业务插件。想给莫提斯写来源、数据类型、播放插件或事件钩子，去同级目录的官方插件仓库 `mortis-plugins`：插件文档在它的 `docs/`（《插件规范》《插件开发指南》《事件参考》《打包与导入》），示例在 `examples/plugins/`，打包脚本和插件索引也在那里。
 
 ## 许可证
 

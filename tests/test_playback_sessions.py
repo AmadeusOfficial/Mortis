@@ -156,7 +156,8 @@ def test_external_vtt_subtitle_discovery_and_offset_shift(
 ) -> None:
     media = _media(tmp_path, "海贼王.mp4")
     (tmp_path / "海贼王.zh.vtt").write_text(
-        "WEBVTT\n\n00:00:05.000 --> 00:00:08.000\n第一句\n\n00:00:15.000 --> 00:00:18.500\n第二句\n",
+        "WEBVTT\n\n00:00:05.000 --> 00:00:08.000\n第一句\n\n"
+        "00:00:15.000 --> 00:00:18.500\n第二句\n",
         encoding="utf-8",
     )
     sessions = _sessions(tmp_path, store, None)

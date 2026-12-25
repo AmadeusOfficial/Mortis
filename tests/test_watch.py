@@ -15,6 +15,7 @@ from mortis.libraries import create_library, delete_library, update_library
 from mortis.organize.watch import PathWatch, WatchManager, needs_scan
 from mortis.settings import Settings
 from mortis.tasks import repo
+from tests.fakes import write_test_galgame_type
 
 DEBOUNCE = 0.3
 
@@ -133,7 +134,9 @@ def test_polling_path_watch_sees_new_files(tmp_path: Path, recorder: Recorder) -
 
 @pytest.fixture
 def app(tmp_path: Path) -> FastAPI:
-    return create_app(Settings(data_dir=tmp_path / "data"), start_worker=False)
+    data = tmp_path / "data"
+    write_test_galgame_type(data / "plugins")
+    return create_app(Settings(data_dir=data), start_worker=False)
 
 
 @pytest.fixture

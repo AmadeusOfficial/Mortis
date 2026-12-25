@@ -16,7 +16,7 @@ from mortis.items.matching import bind_file, bind_folder, bind_manual
 from mortis.organize.service import unscraped_work_ids
 from mortis.output.service import arrangeable_items
 from mortis.settings import Settings
-from tests.fakes import FakeTmdb
+from tests.fakes import FakeTmdb, write_test_galgame_type
 
 LOCAL = "http://127.0.0.1"
 
@@ -26,9 +26,9 @@ def app(tmp_path: Path) -> FastAPI:
     fake = FakeTmdb()
     heat = {"id": 949, "title": "盗火线", "original_title": "Heat", "release_date": "1995-12-15"}
     fake.add("/3/movie/949", heat)
-    app = create_app(
-        Settings(data_dir=tmp_path / "data"), http_transport=fake.transport, start_worker=False
-    )
+    data = tmp_path / "data"
+    write_test_galgame_type(data / "plugins")
+    app = create_app(Settings(data_dir=data), http_transport=fake.transport, start_worker=False)
     app.state.config_store.save_secrets(Secrets(sources={"tmdb": {"api_key": "k"}}))
     return app
 

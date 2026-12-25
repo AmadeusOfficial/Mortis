@@ -19,16 +19,13 @@ New-Item -ItemType Directory -Force -Path (Join-Path $App "web") | Out-Null
 Copy-Item (Join-Path $Dist "tray\Mortis.exe") $App
 Copy-Item -Recurse (Join-Path $Dist "server\Mortis.Server") (Join-Path $App "onedir")
 Copy-Item -Recurse (Join-Path $Root "web\dist") (Join-Path $App "web\dist")
-Copy-Item -Recurse (Join-Path $Root "plugins") (Join-Path $App "plugins")
-Get-ChildItem (Join-Path $App "plugins") -Recurse -Directory -Filter "__pycache__" |
-    Remove-Item -Recurse -Force
 Copy-Item (Join-Path $Root "LICENSE") $App
 
-foreach ($path in "Mortis.exe", "onedir\Mortis.Server.exe", "web\dist\index.html", "plugins\system_player\plugin.toml") {
+foreach ($path in "Mortis.exe", "onedir\Mortis.Server.exe", "web\dist\index.html") {
     if (-not (Test-Path (Join-Path $App $path))) { throw "组装后缺 $path" }
 }
 
-# 冒烟检查不传 --web-dist、--plugins，验证后端自己能在 onedir 旁边找到它们。
+# 冒烟检查不传 --web-dist，验证后端自己能在 onedir 旁边找到它；插件不打进包，默认应为空。
 $ErrorActionPreference = "Continue"
 & $Python -X utf8 (Join-Path $PSScriptRoot "smoke_package.py") (Join-Path $App "onedir\Mortis.Server.exe")
 $Code = $LASTEXITCODE

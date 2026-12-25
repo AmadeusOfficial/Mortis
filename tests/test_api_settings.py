@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from mortis.api.app import create_app
 from mortis.config.models import AppConfig
 from mortis.settings import Settings
+from tests.fakes import write_test_galgame_type
 
 LOCAL = "http://127.0.0.1"  # TestClient 默认的 testserver 不在主机白名单里
 
@@ -16,6 +17,7 @@ DEFAULT_SETTINGS = AppConfig().model_dump(mode="json")
 
 
 def _app(data_dir: Path, transport: httpx.BaseTransport | None = None):  # noqa: ANN202
+    write_test_galgame_type(data_dir / "plugins")
     return create_app(Settings(data_dir=data_dir), http_transport=transport)
 
 

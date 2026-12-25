@@ -1,5 +1,6 @@
 """游戏条目的启动：候选、记住、重选、越界校验，以及视频播放不受游戏播放插件影响。"""
 
+import shutil
 import textwrap
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,7 +14,7 @@ from mortis.config.models import PlaybackConfig
 from mortis.config.store import ConfigStore
 from mortis.db.models import Item, MediaFile, utc_now
 from mortis.settings import Settings
-from tests.fakes import FakeLauncher
+from tests.fakes import FakeLauncher, write_system_player
 
 LOCAL = "http://127.0.0.1"
 
@@ -53,6 +54,34 @@ PLUGIN = FakeGame()
 """
 
 
+ARCADE = """
+from mortis.plugin_api import DataTypePlugin, DataTypeSpec, FieldSpec, PlayerError, PlayerPlugin
+
+
+class ArcadeLauncher(PlayerPlugin):
+    id = "z_launcher"
+    name = "Arcade 启动"
+    file_kinds = ("game",)
+
+    def play(self, host, path):
+        raise PlayerError("测试里不该调用这个启动器")
+
+
+PLUGIN = DataTypePlugin(
+    spec=DataTypeSpec(
+        id="arcade",
+        name="Arcade",
+        structure="item",
+        fields=[
+            FieldSpec(field_key="title", label="名称", value_type="text",
+                      stored_in="items_column", column_name="title", detail_section="基本信息"),
+        ],
+    ),
+    players=(ArcadeLauncher(),),
+)
+"""
+
+
 @pytest.fixture
 def data_dir(tmp_path: Path) -> Path:
     data = tmp_path / "data"
@@ -64,6 +93,16 @@ def data_dir(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (folder / "__init__.py").write_text(textwrap.dedent(FAKE_GAME), encoding="utf-8")
+    arcade = data / "plugins" / "arcade"
+    arcade.mkdir(parents=True)
+    (arcade / "plugin.toml").write_text(
+        'id = "arcade"\nname = "Arcade"\nversion = "1.0"\nkind = "data_type"\n'
+        "[mortis]\napi_version = 1\n\n"
+        '[[players]]\nid = "z_launcher"\nname = "Arcade 启动"\n',
+        encoding="utf-8",
+    )
+    (arcade / "__init__.py").write_text(textwrap.dedent(ARCADE), encoding="utf-8")
+    write_system_player(data / "plugins")
     return data
 
 
@@ -139,8 +178,8 @@ def _touch(path: Path) -> Path:
 def game(app: FastAPI, client: TestClient, tmp_path: Path) -> tuple[int, Path, int]:
     """一个游戏条目，文件夹里有 game.exe、sub\\tool.exe 和卸载程序。"""
     root = tmp_path / "游戏"
-    library = _library(client, root, "galgame")
-    item = _item(app, library, "galgame")
+    library = _library(client, root, "arcade")
+    item = _item(app, library, "arcade")
     folder = root / "白色相簿 2"
     _touch(folder / "game.exe")
     _touch(folder / "sub" / "tool.exe")
@@ -312,8 +351,8 @@ def test_target_slashes_match_candidates(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "脚本"
-    library = _library(client, root, "galgame")
-    item = _item(app, library, "galgame")
+    library = _library(client, root, "arcade")
+    item = _item(app, library, "arcade")
     folder = root / "用脚本启动"
     _touch(folder / "a.exe")
     _touch(folder / "sub" / "start.bat")
@@ -392,8 +431,8 @@ def test_single_candidate_launches_and_remembers(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "单个"
-    library = _library(client, root, "galgame")
-    item = _item(app, library, "galgame")
+    library = _library(client, root, "arcade")
+    item = _item(app, library, "arcade")
     folder = root / "只有一个"
     _touch(folder / "only.exe")
     _file(app, library, item, folder, "game")
@@ -413,8 +452,8 @@ def test_choose_with_single_candidate_asks_first(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "单个"
-    library = _library(client, root, "galgame")
-    item = _item(app, library, "galgame")
+    library = _library(client, root, "arcade")
+    item = _item(app, library, "arcade")
     folder = root / "只有一个"
     _touch(folder / "only.exe")
     file_id = _file(app, library, item, folder, "game")
@@ -437,8 +476,8 @@ def test_empty_or_missing_folder(
     app: FastAPI, client: TestClient, launcher: FakeLauncher, tmp_path: Path
 ) -> None:
     root = tmp_path / "空"
-    library = _library(client, root, "galgame")
-    empty = _item(app, library, "galgame")
+    library = _library(client, root, "arcade")
+    empty = _item(app, library, "arcade")
     folder = root / "空文件夹"
     folder.mkdir()
     _file(app, library, empty, folder, "game")
@@ -446,7 +485,7 @@ def test_empty_or_missing_folder(
     assert response.status_code == 404
     assert response.json()["detail"] == "文件夹里没有可以启动的程序"
 
-    gone = _item(app, library, "galgame")
+    gone = _item(app, library, "arcade")
     _file(app, library, gone, root / "不在了", "game")
     response = client.post(f"/api/items/{gone}/play")
     assert response.status_code == 404
@@ -461,12 +500,12 @@ def test_disabled_game_player_is_503_with_reason(
     game: tuple[int, Path, int],
 ) -> None:
     item, _folder, _file_id = game
-    for plugin_id in ("fake_game", "galgame_launcher"):
+    for plugin_id in ("fake_game", "z_launcher"):
         store.save_plugin(plugin_id, disabled=True)
     assert client.post("/api/plugins/reload").status_code == 200
     response = client.post(f"/api/items/{item}/play")
     assert response.status_code == 503
-    assert response.json()["detail"] == "Galgame 启动已停用，在插件管理里启用"
+    assert response.json()["detail"] == "Arcade 启动已停用，在插件管理里启用"
     assert launcher.launched == []
 
 
@@ -477,12 +516,12 @@ def test_disabled_parent_points_to_parent(
     game: tuple[int, Path, int],
 ) -> None:
     item, _folder, _file_id = game
-    for plugin_id in ("fake_game", "galgame"):
+    for plugin_id in ("fake_game", "arcade"):
         store.save_plugin(plugin_id, disabled=True)
     assert client.post("/api/plugins/reload").status_code == 200
     response = client.post(f"/api/items/{item}/play")
     assert response.status_code == 503
-    assert response.json()["detail"] == "Galgame 插件已停用，在插件管理里启用"
+    assert response.json()["detail"] == "Arcade 插件已停用，在插件管理里启用"
     assert launcher.launched == []
 
 
@@ -495,12 +534,13 @@ def test_failed_game_player_is_503_with_error(
 ) -> None:
     item, _folder, _file_id = game
     store.save_plugin("fake_game", disabled=True)
-    broken = data_dir / "plugins" / "galgame"
+    broken = data_dir / "plugins" / "arcade"
+    shutil.rmtree(broken, ignore_errors=True)
     broken.mkdir(parents=True)
     (broken / "plugin.toml").write_text(
-        'id = "galgame"\nname = "Galgame"\nversion = "9"\nkind = "data_type"\n'
+        'id = "arcade"\nname = "Arcade"\nversion = "9"\nkind = "data_type"\n'
         "[mortis]\napi_version = 1\n\n"
-        '[[players]]\nid = "galgame_launcher"\nname = "Galgame 启动"\n',
+        '[[players]]\nid = "z_launcher"\nname = "Arcade 启动"\n',
         encoding="utf-8",
     )
     (broken / "__init__.py").write_text("PLUGIN = None\n", encoding="utf-8")
@@ -508,7 +548,7 @@ def test_failed_game_player_is_503_with_error(
     response = client.post(f"/api/items/{item}/play")
     assert response.status_code == 503
     detail = response.json()["detail"]
-    assert detail.startswith("Galgame 启动没有加载：父插件 galgame 加载失败"), detail
+    assert detail.startswith("Arcade 启动没有加载：父插件 arcade 加载失败"), detail
     assert launcher.launched == []
 
 
@@ -525,8 +565,8 @@ def test_no_game_player_is_404(
     folder = root / "游戏"
     _touch(folder / "game.exe")
     _file(app, library, item, folder, "game")
-    # 停用的 Galgame 启动属于 Galgame 类型，电影条目不提它。
-    for plugin_id in ("fake_game", "galgame_launcher"):
+    # 停用的 Arcade 启动属于 Arcade 类型，电影条目不提它。
+    for plugin_id in ("fake_game", "z_launcher"):
         store.save_plugin(plugin_id, disabled=True)
     assert client.post("/api/plugins/reload").status_code == 200
     response = client.post(f"/api/items/{item}/play")

@@ -18,7 +18,7 @@ push、打 tag、建 Release 都会改远程，**每次发版都要用户明确�
 - 跑一遍检查，全部通过才往下走：
 
 ```powershell
-D:\python\envs\python314\python.exe -m ruff check src tests plugins
+D:\python\envs\python314\python.exe -m ruff check src tests scripts
 D:\python\envs\python314\python.exe -m pytest -q -p no:cacheprovider
 ```
 

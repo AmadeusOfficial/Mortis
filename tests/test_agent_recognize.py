@@ -21,7 +21,7 @@ from mortis.config.models import AiSecrets, AppConfig, Secrets
 from mortis.config.store import ConfigStore
 from mortis.db.models import Item, ItemExternalId, MediaFile, Task, utc_now
 from mortis.settings import Settings
-from tests.fakes import FakeTmdb
+from tests.fakes import FakeTmdb, write_test_galgame_type
 from tests.test_api_agent import ScriptedClient, chat, kinds, new_messages, say, script, use
 
 LOCAL = "http://127.0.0.1"
@@ -106,6 +106,7 @@ def app(tmp_path: Path, fake: FakeTmdb, holder: dict[str, ScriptedClient]) -> Fa
     for plugin_id in ("bangumi", "vndb", "ymgal", "cngal"):
         store.save_plugin(plugin_id, disabled=True)
     folder = data / "plugins" / "fakegal"
+    write_test_galgame_type(data / "plugins")
     folder.mkdir(parents=True)
     (folder / "plugin.toml").write_text(
         'id = "fakegal"\nname = "假来源"\nversion = "1"\nkind = "source"\n'

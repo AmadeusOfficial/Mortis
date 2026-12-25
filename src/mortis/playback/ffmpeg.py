@@ -298,7 +298,15 @@ def extract_webvtt(
         if ffmpeg is None:
             raise FfmpegError("需要 ffmpeg 才能把外挂字幕转成网页字幕")
         argv = ffmpeg.argv(
-            "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(sub_path), "-f", "webvtt", "pipe:1"
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-i",
+            str(sub_path),
+            "-f",
+            "webvtt",
+            "pipe:1",
         )
     else:
         if ffmpeg is None or track.stream_index is None:
@@ -326,7 +334,11 @@ def extract_webvtt(
     except (OSError, subprocess.SubprocessError) as error:
         raise FfmpegError(f"提取字幕失败：{error}") from None
     if done.returncode != 0:
-        detail = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"退出码 {done.returncode}"
+        detail = (
+            done.stderr.strip().splitlines()[-1]
+            if done.stderr.strip()
+            else f"退出码 {done.returncode}"
+        )
         raise FfmpegError(f"提取字幕失败：{detail}")
     if not done.stdout.strip():
         if start is not None:
@@ -389,7 +401,11 @@ def extract_ass(
     except (OSError, subprocess.SubprocessError) as error:
         raise FfmpegError(f"提取 ASS 字幕失败：{error}") from None
     if done.returncode != 0:
-        detail = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"退出码 {done.returncode}"
+        detail = (
+            done.stderr.strip().splitlines()[-1]
+            if done.stderr.strip()
+            else f"退出码 {done.returncode}"
+        )
         raise FfmpegError(f"提取 ASS 字幕失败：{detail}")
     if not done.stdout.strip():
         if start is not None:

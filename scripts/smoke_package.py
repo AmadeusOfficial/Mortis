@@ -2,7 +2,8 @@
 
 用法：
   python scripts/smoke_package.py <Mortis.Server.exe> [--web-dist DIR] [--plugins DIR]
-不给 --web-dist、--plugins 时用打包目录的默认位置（onedir 的上一级）。
+不给 --web-dist 时用打包目录的默认位置（onedir 的上一级）。
+程序包不带插件，默认插件列表应为空；传 --plugins 时只查加载无错误。
 """
 
 import argparse
@@ -58,7 +59,7 @@ def main() -> int:
         with log.open("wb") as out:
             proc = subprocess.Popen([str(args.server)], env=env, stdout=out, stderr=out)
             try:
-                return _check(base, expected, proc, Path(data))
+                return _check(base, expected, proc, Path(data), expect_empty=args.plugins is None)
             except Exception as error:
                 print(f"失败：{error}")
                 return 1
@@ -75,7 +76,9 @@ def main() -> int:
                     print("\n".join(tail))
 
 
-def _check(base: str, expected: str, proc: subprocess.Popen[bytes], data: Path) -> int:
+def _check(
+    base: str, expected: str, proc: subprocess.Popen[bytes], data: Path, *, expect_empty: bool
+) -> int:
     deadline = time.monotonic() + TIMEOUT
     while True:
         if proc.poll() is not None:
@@ -100,12 +103,9 @@ def _check(base: str, expected: str, proc: subprocess.Popen[bytes], data: Path) 
     broken = [f"{p['id']}：{p['error']}" for p in plugins if p.get("error")]
     assert not broken, f"插件加载失败：{broken}"
     top = sorted(p["id"] for p in plugins if p.get("parent") is None)
-    assert top == ["galgame", "system_player"], f"顶层插件不对：{top}"
-    galgame_children = sorted(p["id"] for p in plugins if p.get("parent") == "galgame")
-    assert galgame_children == ["bangumi", "cngal", "galgame_launcher", "vndb", "ymgal"], (
-        f"galgame 的来源和播放插件不对：{galgame_children}"
-    )
-    print(f"插件：{', '.join(p['id'] for p in plugins)}")
+    if expect_empty:
+        assert top == [], f"程序包不该自带插件：{top}"
+    print(f"插件：{', '.join(p['id'] for p in plugins) or '无'}")
 
     status, body = _get(f"{base}/libraries")
     assert status == 200 and b'id="root"' in body, "前端页面没有返回"

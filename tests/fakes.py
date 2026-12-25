@@ -110,6 +110,99 @@ class FakeLauncher:
         self.revealed.append((path, select))
 
 
+TEST_GALGAME_TYPE = '''
+from mortis.plugin_api import DataTypePlugin, DataTypeSpec, FieldSpec
+
+PLUGIN = DataTypePlugin(
+    spec=DataTypeSpec(
+        id="galgame",
+        name="Galgame",
+        structure="item_group",
+        subtitle_field="brands",
+        fields=[
+            FieldSpec(field_key="title", label="合集名", value_type="text",
+                      stored_in="items_column", column_name="title", applies_to="collection",
+                      detail_section="基本信息", is_sortable=True),
+            FieldSpec(field_key="poster", label="封面", value_type="images",
+                      stored_in="items_column", column_name="poster_path", applies_to="collection",
+                      detail_section="图片"),
+            *[FieldSpec(field_key=f"cover_{index}", label=f"封面第{index}格", value_type="images",
+                        stored_in="images", image_kind=f"cover_{index}", applies_to="collection",
+                        detail_section="图片") for index in range(1, 5)],
+            FieldSpec(field_key="title", label="游戏名", value_type="text",
+                      stored_in="items_column", column_name="title",
+                      detail_section="基本信息", is_sortable=True),
+            FieldSpec(field_key="original_title", label="原名", value_type="text",
+                      stored_in="items_column", column_name="original_title",
+                      detail_section="基本信息"),
+            FieldSpec(field_key="overview", label="简介", value_type="longtext",
+                      stored_in="items_column", column_name="overview",
+                      detail_section="基本信息"),
+            FieldSpec(field_key="release_date", label="发售日", value_type="date",
+                      stored_in="items_column", column_name="release_date",
+                      detail_section="基本信息", is_sortable=True),
+            FieldSpec(field_key="ratings", label="评分", value_type="rating",
+                      stored_in="ratings", detail_section="基本信息", is_sortable=True),
+            FieldSpec(field_key="brands", label="品牌", value_type="tags",
+                      stored_in="tags", tag_kind="brand", detail_section="基本信息",
+                      is_filterable=True),
+            FieldSpec(field_key="tags", label="标签", value_type="tags",
+                      stored_in="tags", tag_kind="galgame_tag", detail_section="基本信息",
+                      is_filterable=True),
+            FieldSpec(field_key="poster", label="封面", value_type="images",
+                      stored_in="items_column", column_name="poster_path",
+                      detail_section="图片"),
+        ],
+    )
+)
+'''
+
+
+def write_test_galgame_type(plugins_dir: Path) -> Path:
+    """测试用的最小 Galgame 数据类型插件；正式插件在官方插件仓库，主仓库不自带。"""
+    target = plugins_dir / "galgame"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "plugin.toml").write_text(
+        'id = "galgame"\nname = "Galgame"\nversion = "1.0"\nkind = "data_type"\n'
+        "[mortis]\napi_version = 1\n",
+        encoding="utf-8",
+    )
+    (target / "__init__.py").write_text(TEST_GALGAME_TYPE, encoding="utf-8")
+    return target
+
+
+def write_system_player(plugins_dir: Path) -> Path:
+    """在测试插件目录里放一个最小的系统默认播放器，替代不在主仓库的官方插件。"""
+    target = plugins_dir / "system_player"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "plugin.toml").write_text(
+        'id = "system_player"\nname = "系统默认播放器"\nversion = "1.0"\nkind = "player"\n'
+        "[mortis]\napi_version = 1\n",
+        encoding="utf-8",
+    )
+    (target / "__init__.py").write_text(
+        "import os\n"
+        "\n"
+        "from mortis.plugin_api import PlayerPlugin\n"
+        "\n"
+        "\n"
+        "class SystemPlayer(PlayerPlugin):\n"
+        '    id = "system_player"\n'
+        '    name = "系统默认播放器"\n'
+        "\n"
+        "    def unavailable_reason(self, host):\n"
+        '        return None if hasattr(os, "startfile") else "这个系统不能用默认程序打开文件"\n'
+        "\n"
+        "    def play(self, host, path):\n"
+        "        host.open_default(path)\n"
+        "\n"
+        "\n"
+        "PLUGIN = SystemPlayer()\n",
+        encoding="utf-8",
+    )
+    return target
+
+
 def make_junction(link: Path, target: Path) -> None:
     """用 mklink /J 建目录联接，建不了就跳过这个测试。"""
     if sys.platform != "win32":

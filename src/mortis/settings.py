@@ -34,11 +34,6 @@ def _writable(folder: Path) -> bool:
     return True
 
 
-def default_plugins_dir() -> Path | None:
-    bundled = app_root() / "plugins"
-    return bundled if bundled.is_dir() else None
-
-
 def default_web_dist() -> Path | None:
     """只有打包后才默认托管前端；源码运行时由启动脚本用 MORTIS_WEB_DIST 指定。"""
     if not getattr(sys, "frozen", False):
@@ -60,8 +55,9 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(default=8100, ge=1, le=65535)
     web_dist: Path | None = Field(default_factory=default_web_dist)
-    plugins_dir: Path | None = Field(default_factory=default_plugins_dir)
-    """程序自带的插件目录。数据目录下的 plugins 另外加载，同 id 时覆盖这里的。"""
+    plugins_dir: Path | None = None
+    """可选的系统插件目录（环境变量 MORTIS_PLUGINS_DIR）。核心不带插件，默认不设；
+    数据目录下的 plugins 另外加载，同 id 时覆盖这里的。"""
     watch_polling: bool = False
     """收不到系统目录通知时按间隔比对文件。NFS/CIFS 网络盘、Docker Desktop 的绑定挂载要打开。"""
 

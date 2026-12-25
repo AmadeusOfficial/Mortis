@@ -2,7 +2,8 @@
 
 只认两种用法：
 
-- `fake_ffmpeg.py -hide_banner -nostdin -i <文件>`：把编好的信息写到 stderr，退出码 1（真 ffmpeg 也这样）。
+- `fake_ffmpeg.py -hide_banner -nostdin -i <文件>`：把编好的信息写到 stderr，退出码 1
+  （真 ffmpeg 也这样）。
 - `fake_ffmpeg.py ... -f hls ... -hls_segment_filename <模板> ... <index.m3u8>`：
   在输出目录里写 init.mp4、seg0.m4s、seg1.m4s、index.m3u8，往 stdout 按 -progress 的格式打两行。
 

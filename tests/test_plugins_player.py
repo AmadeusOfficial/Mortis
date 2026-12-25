@@ -1,7 +1,6 @@
 import subprocess
 import textwrap
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
@@ -15,9 +14,7 @@ from mortis.playback.players import PluginPlayerHost
 from mortis.plugin_api import PlayerError, PlayerPlugin, StreamPlan
 from mortis.plugins.loader import import_plugin, read_manifest
 from mortis.plugins.registry import PluginRegistry
-from tests.fakes import FakeLauncher
-
-BUNDLED = Path(__file__).resolve().parents[1] / "plugins"
+from tests.fakes import FakeLauncher, write_system_player
 
 PLAYER = """
 from pydantic import BaseModel
@@ -60,8 +57,6 @@ def _config(plugin_id: str, values: dict[str, Any]) -> AppConfig:
     return AppConfig(sources={plugin_id: values})
 
 
-def _bundled(plugin_id: str) -> ModuleType:
-    return import_plugin(read_manifest(BUNDLED / plugin_id))
 
 
 def test_registry_loads_player_plugins(tmp_path: Path) -> None:
@@ -269,8 +264,9 @@ def _host(plugin: PlayerPlugin, values: dict[str, Any], launcher: FakeLauncher) 
     return PluginPlayerHost(plugin, launcher, _config(plugin.id, values), lambda _m: None)
 
 
-def test_system_player_opens_with_default_program() -> None:
-    plugin = _bundled("system_player").PLUGIN
+def test_system_player_opens_with_default_program(tmp_path: Path) -> None:
+    write_system_player(tmp_path)
+    plugin = import_plugin(read_manifest(tmp_path / "system_player")).PLUGIN
     launcher = FakeLauncher()
     host = _host(plugin, {}, launcher)
     assert plugin.available(host)
@@ -279,8 +275,9 @@ def test_system_player_opens_with_default_program() -> None:
     assert launcher.launched == []
 
 
-def test_bundled_players_pass_import_check() -> None:
-    registry = PluginRegistry([(BUNDLED, "builtin")])
+def test_system_player_plugin_passes_import_check(tmp_path: Path) -> None:
+    write_system_player(tmp_path)
+    registry = PluginRegistry([(tmp_path, "builtin")])
     registry.load()
     info = registry.get("system_player")
     assert info is not None and info.capabilities == ("player",)
@@ -332,8 +329,9 @@ def test_player_declares_stream_kinds_and_plans(tmp_path: Path) -> None:
     assert launcher.launched == [] and launcher.opened == []
 
 
-def test_system_player_does_not_do_web_playback() -> None:
-    plugin = _bundled("system_player").PLUGIN
+def test_system_player_does_not_do_web_playback(tmp_path: Path) -> None:
+    write_system_player(tmp_path)
+    plugin = import_plugin(read_manifest(tmp_path / "system_player")).PLUGIN
     assert plugin.stream_kinds == ()
     assert plugin.stream(_host(plugin, {}, FakeLauncher()), r"D:\电影\a.mkv") is None
 

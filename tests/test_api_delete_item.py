@@ -13,7 +13,7 @@ from sqlalchemy import select
 from mortis.api.app import create_app
 from mortis.db.models import Item, ItemImage, Library, LibraryPath, MediaFile, Task, utc_now
 from mortis.settings import Settings
-from tests.fakes import FakeTrash, make_junction
+from tests.fakes import FakeTrash, make_junction, write_test_galgame_type
 
 LOCAL = "http://127.0.0.1"
 IMAGE_A = "aa/" + "a" * 64 + ".jpg"
@@ -28,7 +28,9 @@ def trash() -> FakeTrash:
 
 @pytest.fixture
 def data_dir(tmp_path: Path) -> Path:
-    return tmp_path / "data"
+    data = tmp_path / "data"
+    write_test_galgame_type(data / "plugins")
+    return data
 
 
 @pytest.fixture

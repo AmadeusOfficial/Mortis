@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
 
 from mortis.api.app import create_app
 from mortis.db.models import (
@@ -20,6 +19,7 @@ from mortis.db.models import (
 )
 from mortis.items import companies
 from mortis.settings import Settings
+from tests.fakes import write_test_galgame_type
 
 LOCAL = "http://127.0.0.1"
 
@@ -46,7 +46,9 @@ def test_normalize_key_ignores_case_width_and_punctuation() -> None:
 
 @pytest.fixture
 def app(tmp_path: Path) -> FastAPI:
-    return create_app(Settings(data_dir=tmp_path / "data"), start_worker=False)
+    data = tmp_path / "data"
+    write_test_galgame_type(data / "plugins")
+    return create_app(Settings(data_dir=data), start_worker=False)
 
 
 @pytest.fixture
@@ -134,7 +136,11 @@ def _seed(app: FastAPI) -> tuple[int, int, int]:
                         {
                             "vn": {
                                 "developers": [
-                                    {"id": "p132", "name": "Purple software", "original": "パープルソフトウェア"}
+                                    {
+                                        "id": "p132",
+                                        "name": "Purple software",
+                                        "original": "パープルソフトウェア",
+                                    }
                                 ]
                             }
                         }
@@ -163,7 +169,11 @@ def _seed(app: FastAPI) -> tuple[int, int, int]:
                         {
                             "vn": {
                                 "developers": [
-                                    {"id": "p132", "name": "Purple software", "original": "パープルソフトウェア"}
+                                    {
+                                        "id": "p132",
+                                        "name": "Purple software",
+                                        "original": "パープルソフトウェア",
+                                    }
                                 ]
                             }
                         }

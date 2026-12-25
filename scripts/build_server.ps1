@@ -1,6 +1,6 @@
 ﻿# 用 PyInstaller 把后端打成 onedir：dist\server\Mortis.Server\Mortis.Server.exe。
 # 参数改编自 Amane（https://github.com/sqzw-x/amane，GPL-3.0）的 scripts/build_windows_app.ps1。
-# 前端和插件不收进这里，由 build_windows.ps1 放在 onedir 旁边。
+# 前端和插件不收进这里：前端由 build_windows.ps1 放在 onedir 旁边；插件不打进包，从官方插件仓库导入。
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Python = if ($env:MORTIS_PYTHON) { $env:MORTIS_PYTHON } else { "python" }

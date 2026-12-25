@@ -10,7 +10,7 @@ from mortis.config.models import PlaybackConfig
 from mortis.config.store import ConfigStore
 from mortis.db.models import Item, MediaFile, utc_now
 from mortis.settings import Settings
-from tests.fakes import FakeLauncher
+from tests.fakes import FakeLauncher, write_system_player
 
 LOCAL = "http://127.0.0.1"
 
@@ -51,6 +51,7 @@ def _plugin(data: Path, plugin_id: str, name: str, code: str) -> None:
 def data_dir(tmp_path: Path) -> Path:
     data = tmp_path / "data"
     _plugin(data, "web_player", "网页播放器", WEB_PLAYER)
+    write_system_player(data / "plugins")
     store = ConfigStore(data)
     store.save_section("playback", PlaybackConfig(web_player="web_player"))
     return data

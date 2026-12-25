@@ -28,7 +28,7 @@ from mortis.config.store import ConfigStore
 from mortis.db.models import Item, ItemExternalId, ItemTag, MediaFile, Tag, Task, utc_now
 from mortis.errors import UserError
 from mortis.settings import Settings
-from tests.fakes import FakeLauncher
+from tests.fakes import FakeLauncher, write_system_player, write_test_galgame_type
 
 LOCAL = "http://127.0.0.1"
 
@@ -72,6 +72,8 @@ def data_dir(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (folder / "__init__.py").write_text(textwrap.dedent(FAKE_GAME), encoding="utf-8")
+    write_test_galgame_type(data / "plugins")
+    write_system_player(data / "plugins")
     ConfigStore(data).save_section("playback", PlaybackConfig(player="system_player"))
     return data
 

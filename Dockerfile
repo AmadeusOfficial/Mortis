@@ -25,15 +25,13 @@ RUN pip install . && rm -rf /app/src /app/build /app/*.egg-info
 # --- 最终镜像 ---
 FROM base
 # 不再 apt-get：python:3.14-slim 自带 tzdata，Asia/Shanghai 靠 TZ 环境变量直接生效。
-COPY plugins ./plugins
 COPY --from=web-builder /app/web/dist ./web/dist
 
 ENV TZ=Asia/Shanghai \
     MORTIS_HOST=0.0.0.0 \
     MORTIS_PORT=8100 \
     MORTIS_DATA_DIR=/data \
-    MORTIS_WEB_DIST=/app/web/dist \
-    MORTIS_PLUGINS_DIR=/app/plugins
+    MORTIS_WEB_DIST=/app/web/dist
 
 EXPOSE 8100
 VOLUME ["/data", "/media"]

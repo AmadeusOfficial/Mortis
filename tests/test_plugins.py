@@ -414,52 +414,53 @@ def test_source_orders_read_write_reset(client: TestClient) -> None:
     assert fields["engine"]["custom"] is True and fields["title"]["custom"] is False
 
 
-BUNDLED_IDS = ("bangumi", "vndb", "ymgal", "cngal")
+DEMO_IDS = ("alpha", "beta", "gamma", "delta")
 
 
 @pytest.fixture
-def bundled(tmp_path: Path):
-    """用仓库里自带的 galgame 插件目录（含子来源）加载一个注册表。"""
-    repo = Path(__file__).resolve().parents[1]
+def demo(tmp_path: Path):
+    """合成一个带子来源的数据类型插件，测试宿主对包与子项的加载规则。"""
+    builtin = tmp_path / "builtin"
+    _write_type_with_sources(builtin, "demo", list(DEMO_IDS))
     data = tmp_path / "data"
-    registry = PluginRegistry([(repo / "plugins", "builtin"), (data / "plugins", "user")])
+    registry = PluginRegistry([(builtin, "builtin"), (data / "plugins", "user")])
     return registry, data
 
 
-def test_bundled_sources_load_with_data_type(bundled) -> None:
-    registry, _data = bundled
+def test_data_type_plugin_loads_with_children(demo) -> None:
+    registry, _data = demo
     registry.load()
-    sources = registry.sources("galgame")
-    assert {source.id for source in sources} == set(BUNDLED_IDS)
+    sources = registry.sources("demo")
+    assert {source.id for source in sources} == set(DEMO_IDS)
     infos = {info.id: info for info in registry.all()}
-    for source_id in BUNDLED_IDS:
+    for source_id in DEMO_IDS:
         info = infos[source_id]
         assert info.capabilities == ("source",)
-        assert info.parent == "galgame"
+        assert info.parent == "demo"
         assert info.active
     _assert_unique_ids(registry)
 
 
-def test_disabling_data_type_disables_its_sources(bundled) -> None:
-    registry, _data = bundled
-    registry.load(disabled=["galgame"])
-    assert registry.sources("galgame") == []
+def test_disabling_data_type_disables_its_children(demo) -> None:
+    registry, _data = demo
+    registry.load(disabled=["demo"])
+    assert registry.sources("demo") == []
     infos = {info.id: info for info in registry.all()}
-    for source_id in BUNDLED_IDS:
+    for source_id in DEMO_IDS:
         info = infos[source_id]
         assert info.capabilities == ("source",)
-        assert info.parent == "galgame"
+        assert info.parent == "demo"
         assert info.enabled is False
         assert not info.active
 
 
-def test_disabling_one_bundled_source(bundled) -> None:
-    registry, _data = bundled
-    registry.load(disabled=["cngal"])
-    active = {source.id for source in registry.sources("galgame")}
-    assert active == {"bangumi", "vndb", "ymgal"}
-    cngal = registry.get("cngal")
-    assert cngal is not None and cngal.parent == "galgame" and not cngal.active
+def test_disabling_one_child_source(demo) -> None:
+    registry, _data = demo
+    registry.load(disabled=["gamma"])
+    active = {source.id for source in registry.sources("demo")}
+    assert active == {"alpha", "beta", "delta"}
+    gamma = registry.get("gamma")
+    assert gamma is not None and gamma.parent == "demo" and not gamma.active
 
 
 BAD_TYPE = """
@@ -565,32 +566,6 @@ def test_bundled_source_id_must_be_unique(tmp_path: Path) -> None:
     assert "dup" in info.error
 
 
-def test_bundled_source_settings_and_oauth_keep_ids(bundled) -> None:
-    registry, data = bundled
-    app = create_app(
-        Settings(data_dir=data, plugins_dir=Path(__file__).resolve().parents[1] / "plugins"),
-        start_worker=False,
-    )
-    with TestClient(app, base_url=LOCAL) as client:
-        settings = client.put(
-            "/api/plugins/ymgal", json={"settings": {"client_id": "me", "client_secret": "s"}}
-        )
-        assert settings.status_code == 200
-        raw = client.app.state.config_store.load_config().sources["ymgal"]
-        assert raw["client_id"] == "me"
-
-        body = client.get("/api/plugins").json()
-        for source_id in BUNDLED_IDS:
-            entry = next(p for p in body if p["id"] == source_id)
-            assert entry["parent"] == "galgame"
-        client.put("/api/plugins/bangumi", json={"secrets": {"app_id": "a", "app_secret": "b"}})
-        login = client.get("/api/plugins/bangumi/oauth/login", follow_redirects=False)
-        assert login.status_code == 307
-        target = urlsplit(login.headers["location"])
-        redirect_uri = parse_qs(target.query)["redirect_uri"][0]
-        assert redirect_uri == f"{LOCAL}/api/plugins/bangumi/oauth/callback"
-
-
 def _write_type_with_sources(
     folder: Path,
     type_id: str,
@@ -685,15 +660,6 @@ def test_toml_source_name_required(tmp_path: Path) -> None:
     info = registry.get("doujin")
     assert info is not None and info.error is not None
     assert "name" in info.error
-
-
-def test_disabled_parent_uses_toml_source_name(bundled) -> None:
-    registry, _data = bundled
-    registry.load(disabled=["galgame"])
-    ymgal = registry.get("ymgal")
-    assert ymgal is not None
-    assert ymgal.name == "月幕 Galgame"
-    assert ymgal.parent == "galgame" and not ymgal.active
 
 
 def test_failed_parent_disables_sources_with_error(tmp_path: Path) -> None:

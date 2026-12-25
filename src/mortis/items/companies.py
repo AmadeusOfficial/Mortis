@@ -224,7 +224,9 @@ def _ref(company: Company, items: dict[int, Item]) -> dict[str, Any]:
 
 
 def _sort_works(items: list[Item]) -> list[Item]:
-    return sorted(items, key=lambda item: (item.release_date is None, item.release_date or "", item.id))
+    return sorted(
+        items, key=lambda item: (item.release_date is None, item.release_date or "", item.id)
+    )
 
 
 def _derive_website(items: list[Item]) -> str | None:
@@ -275,7 +277,9 @@ def load_profiles(data_dir: Path) -> dict[str, dict[str, Any]]:
             if cleaned and cleaned not in aliases:
                 aliases.append(cleaned)
         match_keys = [
-            str(entry) for entry in value.get("match_keys") or [] if isinstance(entry, str) and entry
+            str(entry)
+            for entry in value.get("match_keys") or []
+            if isinstance(entry, str) and entry
         ]
         profiles[key] = {
             "name": name,
@@ -579,7 +583,9 @@ def company_detail(session: Session, company_id: str, data_dir: Path) -> dict[st
     company = index.companies.get(company_id)
     if company is None:
         return None
-    works = _sort_works([index.items[work_id] for work_id in company.work_ids if work_id in index.items])
+    works = _sort_works(
+        [index.items[work_id] for work_id in company.work_ids if work_id in index.items]
+    )
     rows = wall_rows(session, works)
     original_titles = {work.id: work.original_title for work in works}
     for row in rows:

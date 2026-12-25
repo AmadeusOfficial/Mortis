@@ -25,6 +25,7 @@ from mortis.playback.ffmpeg import (
     find_external_subtitles,
     locate,
     probe,
+    remux,
     shift_webvtt,
 )
 from mortis.plugin_api import StreamPlan
@@ -194,7 +195,9 @@ class PlaybackSessions:
                 with self._lock:
                     session.subtitle_inflight.discard(cache_key)
 
-        threading.Thread(target=_worker, daemon=True, name=f"sub-{session.id[:6]}-{track.id}").start()
+        threading.Thread(
+            target=_worker, daemon=True, name=f"sub-{session.id[:6]}-{track.id}"
+        ).start()
 
     def get_subtitle_vtt(
         self,
@@ -342,7 +345,10 @@ class PlaybackSessions:
 
             def _mark_ready() -> None:
                 with self._lock:
-                    if self._sessions.get(session.id) is session and not session.stop_event.is_set():
+                    if (
+                        self._sessions.get(session.id) is session
+                        and not session.stop_event.is_set()
+                    ):
                         session.folder = folder
                         session.state = READY_STATE
                         session.touch()

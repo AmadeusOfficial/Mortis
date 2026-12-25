@@ -166,7 +166,10 @@ def test_extract_ass_reads_external_file_without_ffmpeg(tmp_path: Path) -> None:
 
     video = _video(tmp_path, "动漫.mkv")
     ass_file = tmp_path / "动漫.chs.ass"
-    content = "[Script Info]\nTitle: Test\n[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\c&H00FFFF&}你好世界\n"
+    content = (
+        "[Script Info]\nTitle: Test\n[Events]\n"
+        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\c&H00FFFF&}你好世界\n"
+    )
     ass_file.write_text(content, encoding="utf-8-sig")
     track = SubtitleTrack(
         id="f0",
@@ -185,8 +188,10 @@ def test_extract_ass_copies_embedded_stream_via_ffmpeg(tmp_path: Path) -> None:
     script = tmp_path / "ass_ffmpeg.py"
     script.write_text(
         "import sys\n"
-        "assert '-c:s' in sys.argv and 'copy' in sys.argv and '-f' in sys.argv and 'ass' in sys.argv\n"
-        "sys.stdout.write('[Script Info]\\n[Events]\\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,测试\\n')\n",
+        "assert all(arg in sys.argv for arg in ('-c:s', 'copy', '-f', 'ass'))\n"
+        "sys.stdout.write("
+        "'[Script Info]\\n[Events]\\n"
+        "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,测试\\n')\n",
         encoding="utf-8",
     )
     tool = Ffmpeg(sys.executable, (str(script),), "fake")

@@ -72,14 +72,16 @@ def test_blank_data_dir_uses_default(
 def test_frozen_paths_are_next_to_onedir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     root = tmp_path / "Mortis"
     (root / "onedir").mkdir(parents=True)
-    (root / "plugins").mkdir()
     (root / "web" / "dist").mkdir(parents=True)
     (root / "web" / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
+    monkeypatch.delenv("MORTIS_PLUGINS_DIR", raising=False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(root / "onedir" / "Mortis.Server.exe"))
     settings = Settings()
-    assert settings.plugins_dir == root / "plugins"
+    assert settings.plugins_dir is None
     assert settings.web_dist == root / "web" / "dist"
+    monkeypatch.setenv("MORTIS_PLUGINS_DIR", str(root / "plugins"))
+    assert Settings().plugins_dir == root / "plugins"
     monkeypatch.setenv("MORTIS_WEB_DIST", r"D:\别处\dist")
     assert Settings().web_dist == Path(r"D:\别处\dist")
 

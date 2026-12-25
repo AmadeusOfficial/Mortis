@@ -11,7 +11,7 @@ from mortis.config.models import PlaybackConfig
 from mortis.config.store import ConfigStore
 from mortis.db.models import Item, MediaFile, utc_now
 from mortis.settings import Settings
-from tests.fakes import FakeLauncher
+from tests.fakes import FakeLauncher, write_system_player
 
 LOCAL = "http://127.0.0.1"
 
@@ -86,6 +86,7 @@ def data_dir(tmp_path: Path) -> Path:
     data = tmp_path / "data"
     _plugin(data, "broken_player", "坏播放器", BROKEN)
     _plugin(data, "fake_player", "假播放器", FAKE)
+    write_system_player(data / "plugins")
     return data
 
 
@@ -384,7 +385,6 @@ def test_plugins_list_shows_player_status(
     assert fake["settings"] == {"executable": str(fake_player)}
     assert fake["settings_schema"]["properties"]["executable"]["title"] == "播放器路径"
     assert plugins["system_player"]["available"] is True
-    assert plugins["vndb"]["available"] is None
 
     saved = client.put(
         "/api/plugins/fake_player", json={"settings": {"executable": str(tmp_path / "x.exe")}}
