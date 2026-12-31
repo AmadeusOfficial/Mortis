@@ -348,9 +348,11 @@ export const IconExclude = makeIcon(
   </>
 );
 
-// 莫提斯几何 Logo：底色跟随主题主色，保持简洁几何 M
+// 莫提斯几何 Logo：底色跟随主题主色，M 与圆点在正中硬切两色（左白、右浅蓝）
 export function Logo({ size = 28 }: { size?: number }) {
-  const shadeId = useId();
+  const uid = useId().replace(/:/g, "");
+  const leftId = `logo-left-${uid}`;
+  const rightId = `logo-right-${uid}`;
 
   return (
     <svg
@@ -362,36 +364,33 @@ export function Logo({ size = 28 }: { size?: number }) {
       aria-label="莫提斯"
     >
       <defs>
-        <linearGradient id={shadeId} x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="rgba(255, 255, 255, 0.08)" />
-          <stop offset="100%" stopColor="rgba(0, 0, 0, 0.22)" />
-        </linearGradient>
+        <clipPath id={leftId}>
+          <rect x="0" y="0" width="16" height="32" />
+        </clipPath>
+        <clipPath id={rightId}>
+          <rect x="16" y="0" width="16" height="32" />
+        </clipPath>
       </defs>
-      <rect
-        x="2"
-        y="2"
-        width="28"
-        height="28"
-        rx="8"
-        fill="var(--mantine-primary-color-filled, #3B82F6)"
-      />
-      <rect x="2" y="2" width="28" height="28" rx="8" fill={`url(#${shadeId})`} />
-      <rect
-        x="2.5"
-        y="2.5"
-        width="27"
-        height="27"
-        rx="7.5"
-        stroke="rgba(255, 255, 255, 0.22)"
-      />
-      <path
-        d="M9 22V10.8C9 10.25 9.65 9.95 10.05 10.35L16 16.3L21.95 10.35C22.35 9.95 23 10.25 23 10.8V22"
-        stroke="#FFFFFF"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="16" cy="21.5" r="1.4" fill="rgba(255, 255, 255, 0.68)" />
+      <rect width="32" height="32" rx="8" fill="var(--mantine-primary-color-filled, #3B82F6)" />
+      <g clipPath={`url(#${leftId})`}>
+        <path
+          d="M8 22V8L16 16L24 8V22"
+          stroke="#FFFFFF"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
+      <g clipPath={`url(#${rightId})`}>
+        <path
+          d="M8 22V8L16 16L24 8V22"
+          stroke="#BFDBFE"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
+      <circle cx="16" cy="22" r="2.5" fill="#BFDBFE" />
     </svg>
   );
 }
