@@ -5,8 +5,18 @@ using System.Text;
 
 namespace Mortis.Tray;
 
-// 检查更新走的线路顺序：先项目配置的代理（如果配了），再系统代理，最后直连。
-internal enum UpdateRoute
+// 一条更新线路：怎么出网，加上走官方 GitHub 还是某个镜像。
+// 镜像的用法是「镜像前缀 + 原始 GitHub 链接」。
+internal sealed record UpdateRoute(string Name, UpdateNetwork Network, string? MirrorPrefix)
+{
+    internal bool UsesMirror => MirrorPrefix is not null;
+
+    // 把官方 GitHub 地址换成本线路实际要访问的地址。
+    internal string Url(string githubUrl) => MirrorPrefix is null ? githubUrl : MirrorPrefix + githubUrl;
+}
+
+// 出网方式：项目配置的代理、系统代理、直连。
+internal enum UpdateNetwork
 {
     ConfiguredProxy,
     SystemProxy,
@@ -24,6 +34,13 @@ internal sealed record NetworkSettings(
 {
     internal const int DefaultPort = 7890;
     private const string NetworkSection = "network";
+
+    // 公共镜像，按实测速度排序。只认写死的这两个，不从配置读。
+    private static readonly (string Name, string Prefix)[] Mirrors =
+    [
+        ("gh-proxy.org", "https://gh-proxy.org/"),
+        ("gh-proxy.com", "https://gh-proxy.com/"),
+    ];
 
     internal static NetworkSettings Load(string dataDir)
     {
@@ -78,20 +95,41 @@ internal sealed record NetworkSettings(
 
     internal bool HasConfiguredProxy => ConfiguredProxyUri() is not null;
 
-    // 按“配置代理 → 系统代理 → 直连”的顺序，从指定线路开始生成回退列表。
-    internal IReadOnlyList<UpdateRoute> FallbackRoutes(UpdateRoute first)
+    // 检查更新和下载的线路顺序：先直连镜像（最快，也不依赖代理软件开着），
+    // 再按 配置代理 → 系统代理 → 直连 走官方 GitHub，最后用配置代理再试一遍镜像兜底。
+    internal List<UpdateRoute> Routes()
     {
         var routes = new List<UpdateRoute>();
-        if (HasConfiguredProxy)
+        foreach (var (name, prefix) in Mirrors)
         {
-            routes.Add(UpdateRoute.ConfiguredProxy);
+            routes.Add(new UpdateRoute($"镜像直连（{name}）", UpdateNetwork.Direct, prefix));
         }
 
-        routes.Add(UpdateRoute.SystemProxy);
-        routes.Add(UpdateRoute.Direct);
+        if (HasConfiguredProxy)
+        {
+            routes.Add(new UpdateRoute("配置代理", UpdateNetwork.ConfiguredProxy, null));
+        }
 
+        routes.Add(new UpdateRoute("系统代理", UpdateNetwork.SystemProxy, null));
+        routes.Add(new UpdateRoute("直连", UpdateNetwork.Direct, null));
+
+        if (HasConfiguredProxy)
+        {
+            foreach (var (name, prefix) in Mirrors)
+            {
+                routes.Add(new UpdateRoute($"配置代理 → 镜像（{name}）", UpdateNetwork.ConfiguredProxy, prefix));
+            }
+        }
+
+        return routes;
+    }
+
+    // 从指定线路开始生成回退列表。
+    internal IReadOnlyList<UpdateRoute> FallbackRoutes(UpdateRoute first)
+    {
+        var routes = Routes();
         var start = routes.IndexOf(first);
-        return start <= 0 ? routes : routes[start..];
+        return start <= 0 ? routes : routes.GetRange(start, routes.Count - start);
     }
 
     internal HttpClient CreateClient(UpdateRoute route, TimeSpan timeout, bool allowAutoRedirect, string userAgent)
@@ -99,10 +137,10 @@ internal sealed record NetworkSettings(
         var handler = new HttpClientHandler
         {
             AllowAutoRedirect = allowAutoRedirect,
-            UseProxy = route != UpdateRoute.Direct,
+            UseProxy = route.Network != UpdateNetwork.Direct,
         };
 
-        if (route == UpdateRoute.ConfiguredProxy)
+        if (route.Network == UpdateNetwork.ConfiguredProxy)
         {
             var uri = ConfiguredProxyUri()
                 ?? throw new InvalidOperationException("配置的代理地址无效。");
@@ -137,20 +175,13 @@ internal sealed class UpdateCheckClients : IDisposable
     internal UpdateCheckClients(NetworkSettings settings, string userAgent, TimeSpan timeout)
     {
         var entries = new List<(HttpClient Client, UpdateRoute Route)>();
-        void Add(UpdateRoute route)
+        foreach (var route in settings.Routes())
         {
             var client = settings.CreateClient(route, timeout, allowAutoRedirect: false, userAgent);
             _owned.Add(client);
             entries.Add((client, route));
         }
 
-        if (settings.HasConfiguredProxy)
-        {
-            Add(UpdateRoute.ConfiguredProxy);
-        }
-
-        Add(UpdateRoute.SystemProxy);
-        Add(UpdateRoute.Direct);
         Entries = entries;
     }
 

@@ -863,7 +863,7 @@ internal sealed class App
         {
             Release? release = null;
             var settings = NetworkSettings.Load(dataDir);
-            var route = UpdateRoute.Direct;
+            UpdateRoute? route = null;
             try
             {
                 using var clients = new UpdateCheckClients(settings, $"Mortis/{VersionText}", TimeSpan.FromSeconds(10));
@@ -885,7 +885,7 @@ internal sealed class App
                 return;
             }
 
-            if (release is null || release.Version <= current)
+            if (release is null || route is null || release.Version <= current)
             {
                 if (!silent)
                 {
@@ -949,7 +949,7 @@ internal sealed class App
                             TimeSpan.FromMinutes(15),
                             allowAutoRedirect: true,
                             $"Mortis/{VersionText}");
-                        var root = await Updater.Prepare(download, release);
+                        var root = await Updater.Prepare(download, release, candidate);
                         OnUi(() => ApplyUpdate(root));
                         return;
                     }

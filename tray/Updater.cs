@@ -5,6 +5,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace Mortis.Tray;
 
@@ -17,6 +18,7 @@ internal sealed record LatestRelease(Release Release, UpdateRoute Route);
 internal static class Updater
 {
     private const string LatestPage = "https://github.com/AmadeusOfficial/Mortis/releases/latest";
+    private const string ApiLatest = "https://api.github.com/repos/AmadeusOfficial/Mortis/releases/latest";
     private const string PagePrefix = "https://github.com/AmadeusOfficial/Mortis/releases/";
     private const string DownloadPrefix = "https://github.com/AmadeusOfficial/Mortis/releases/download/";
     private const string TagPathPrefix = "/AmadeusOfficial/Mortis/releases/tag/";
@@ -32,16 +34,17 @@ internal static class Updater
 
     private static string UpdateDir => Path.Combine(DesktopSettings.AppRoot, "update");
 
-    /// 按顺序用这几个客户端试，前一个连不上或被拒绝就换下一个（配置代理 → 系统代理 → 直连）。
-    /// 还没发布过版本时返回 null。客户端不要自动跟随跳转。
-    internal static async Task<LatestRelease?> FetchLatest(IReadOnlyList<(HttpClient Client, UpdateRoute Route)> clients)
+    /// 按顺序试这几条线路，前一条连不上或被拒绝就换下一条（镜像直连 → 配置代理 → 系统代理 → 直连，以及兜底的代理走镜像）。
+    /// 官方线路用发布页跳转查最新版；镜像线路不走跳转，改用 GitHub API。还没发布过版本时返回 null。
+    /// 客户端不要自动跟随跳转。
+    internal static async Task<LatestRelease?> FetchLatest(IReadOnlyList<(HttpClient Client, UpdateRoute Route)> entries)
     {
         Exception? last = null;
-        foreach (var (web, route) in clients)
+        foreach (var (web, route) in entries)
         {
             try
             {
-                var release = await FetchLatestWith(web);
+                var release = route.UsesMirror ? await FetchLatestViaMirror(web, route) : await FetchLatestWith(web);
                 return release is null ? null : new LatestRelease(release, route);
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UpdateException)
@@ -69,6 +72,30 @@ internal static class Updater
 
         var tag = TagFrom(AbsoluteLocation(resp.Headers.Location))
             ?? throw new UpdateException("GitHub 没有给出这个仓库的最新版本地址。");
+        return ReleaseFrom(tag);
+    }
+
+    // 镜像不会把 /releases/latest 的跳转原样转回来，所以走 GitHub API 取 tag_name。
+    private static async Task<Release?> FetchLatestViaMirror(HttpClient web, UpdateRoute route)
+    {
+        using var resp = await web.GetAsync(route.Url(ApiLatest));
+        if (resp.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new UpdateException(FailureText(resp));
+        }
+
+        var tag = TagFromJson(await resp.Content.ReadAsStringAsync())
+            ?? throw new UpdateException("镜像没有给出这个仓库的最新版本号。");
+        return ReleaseFrom(tag);
+    }
+
+    private static Release ReleaseFrom(string tag)
+    {
         var version = ParseVersion(tag) ?? throw new UpdateException($"看不懂最新版本号「{tag}」。");
         var zipName = $"Mortis-{tag}-windows-x64.zip";
         return new Release(
@@ -79,12 +106,12 @@ internal static class Updater
             DownloadPrefix + tag + "/SHA256SUMS");
     }
 
-    /// 下载、校验、解压，返回新版本的根目录（里面有 Mortis.exe）。
-    internal static async Task<string> Prepare(HttpClient download, Release release)
+    /// 下载、校验、解压，返回新版本的根目录（里面有 Mortis.exe）。route 决定官方地址要不要套镜像前缀。
+    internal static async Task<string> Prepare(HttpClient download, Release release, UpdateRoute route)
     {
         Directory.CreateDirectory(UpdateDir);
         string sums;
-        using (var resp = await download.GetAsync(release.SumsUrl))
+        using (var resp = await download.GetAsync(route.Url(release.SumsUrl)))
         {
             if (!resp.IsSuccessStatusCode)
             {
@@ -98,7 +125,7 @@ internal static class Updater
             ?? throw new UpdateException($"SHA256SUMS 里没有 {release.ZipName}。");
 
         var zip = Path.Combine(UpdateDir, release.ZipName);
-        using (var resp = await download.GetAsync(release.ZipUrl, HttpCompletionOption.ResponseHeadersRead))
+        using (var resp = await download.GetAsync(route.Url(release.ZipUrl), HttpCompletionOption.ResponseHeadersRead))
         {
             if (!resp.IsSuccessStatusCode)
             {
@@ -292,7 +319,33 @@ internal static class Updater
         }
 
         var tag = Uri.UnescapeDataString(location.AbsolutePath[TagPathPrefix.Length..]);
-        return tag.Length == 0 || tag.Contains('/') || tag.Contains('\\') ? null : tag;
+        return CleanTag(tag);
+    }
+
+    private static string? TagFromJson(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("tag_name", out var tag)
+                || tag.ValueKind != JsonValueKind.String)
+            {
+                return null;
+            }
+
+            return CleanTag(tag.GetString());
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? CleanTag(string? tag)
+    {
+        var trimmed = tag?.Trim() ?? string.Empty;
+        return trimmed.Length == 0 || trimmed.Contains('/') || trimmed.Contains('\\') ? null : trimmed;
     }
 
     private static string FailureText(HttpResponseMessage resp)
@@ -305,10 +358,10 @@ internal static class Updater
 
         if (resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
         {
-            return $"GitHub 拒绝了这次访问（HTTP {code}）。当前网络或代理被拒绝时，换一个节点再试。";
+            return $"GitHub 或镜像拒绝了这次访问（HTTP {code}）。当前网络或代理被拒绝时，换一个节点再试。";
         }
 
-        return $"GitHub 返回 {code}，请稍后再试。";
+        return $"GitHub 或镜像返回 {code}，请稍后再试。";
     }
 
     private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
